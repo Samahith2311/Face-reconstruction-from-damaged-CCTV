@@ -1,0 +1,16 @@
+venv/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+
+data/raw/*
+data/damaged/*
+models/*
+!data/raw/.gitkeep
+!data/damaged/.gitkeep
+!models/.gitkeep
+
+*.mp4
+*.avi
+*.pth
+*.onnx
