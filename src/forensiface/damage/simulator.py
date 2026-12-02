@@ -4,13 +4,13 @@ Per-frame order: downscale, blur, noise, JPEG, cracked-lens overlay (drawn on to
 visible), macroblock occlusion, destruction ending. Dropped frames are skipped entirely.
 """
 
-import hashlib
 import json
 from pathlib import Path
 
 import cv2
 import numpy as np
 
+from forensiface.utils.custody import sha256_file
 from forensiface.utils.io import open_writer, read_frames, save_png, video_info
 
 # Every degradation and its parameters. The position in this dict seeds that stage's random
@@ -262,11 +262,6 @@ def _add_blocks(frame, count: int, max_size: float, rng: np.random.Generator) ->
         frame[y : y + h, x : x + w] = gray
         blocks.append([x, y, min(w, width - x), min(h, height - y), gray])
     return blocks
-
-
-def sha256_file(path: Path | str) -> str:
-    with open(path, "rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def damage_video(
