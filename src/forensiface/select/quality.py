@@ -1,0 +1,190 @@
+"""Per-face quality metrics. Each is stored on its own so it can be ablated.
+
+All metrics are in [0, 1]. For ``corruption`` and ``blockiness`` higher means worse; for the rest
+higher means better. These are hand-set heuristics, not calibrated measurements.
+"""
+
+import cv2
+import numpy as np
+
+from forensiface.utils.align import ARCFACE_112
+
+DEFAULT_WEIGHTS = {
+    "sharpness": 0.25,
+    "face_size": 0.15,
+    "det_score": 0.15,
+    "frontalness": 0.20,
+    "exposure": 0.10,
+    "corruption": 0.10,
+    "blockiness": 0.05,
+}
+HIGHER_IS_WORSE = ("corruption", "blockiness")
+# Unmapped values behind the metrics, kept for analysis. Not part of the score.
+RAW_NAMES = (
+    "sharpness_laplacian_var", "face_height_px", "yaw_deg", "pitch_deg", "roll_deg",
+    "brightness", "contrast", "block_fraction", "line_fraction", "block_boundary_ratio",
+)
+CONSTANTS = {
+    "sharpness_half_point": 100.0,  # Laplacian variance that maps to 0.5
+    "full_face_height_px": 112,
+    "yaw_zero_deg": 60.0,
+    "pitch_zero_deg": 40.0,
+    "roll_zero_deg": 90.0,
+    "brightness_ramp": [20, 70, 180, 235],
+    "full_contrast_std": 40.0,
+    "block_black_max": 10,
+    "block_gray_tolerance": 8,
+    "crack_blackhat_min": 40,
+}
+
+
+def _nose_ratio(points: np.ndarray) -> tuple[float, float, float]:
+    """(roll degrees, sideways nose offset, nose height between eye line and mouth line)."""
+    left_eye, right_eye = points[0], points[1]
+    eye_vector = right_eye - left_eye
+    roll = float(np.arctan2(eye_vector[1], eye_vector[0]))
+    cos, sin = np.cos(roll), np.sin(roll)
+    level = (points - (left_eye + right_eye) / 2) @ np.array([[cos, -sin], [sin, cos]])
+    half_eyes = np.linalg.norm(eye_vector) / 2
+    mouth = (level[3] + level[4]) / 2
+    if half_eyes < 1e-6 or mouth[1] < 1e-6:  # degenerate landmarks
+        return float(np.degrees(roll)), np.inf, np.inf
+    offset = (level[2, 0] - mouth[0] / 2) / half_eyes
+    return float(np.degrees(roll)), float(offset), float(level[2, 1] / mouth[1])
+
+
+_NEUTRAL_NOSE_HEIGHT = _nose_ratio(ARCFACE_112)[2]
+
+
+def head_pose(landmarks: np.ndarray) -> tuple[float, float, float]:
+    """Rough (yaw, pitch, roll) in degrees from 5 landmarks. Positive pitch is chin down.
+
+    Yaw and pitch are 2D proxies, good for ranking frames, not for reporting angles.
+    """
+    roll, offset, height = _nose_ratio(np.asarray(landmarks, dtype=float))
+    if not np.isfinite(height):
+        return 90.0, 90.0, roll
+    yaw = float(np.degrees(np.arcsin(np.clip(offset, -1, 1))))
+    pitch = float(np.clip((height - _NEUTRAL_NOSE_HEIGHT) * 100, -90, 90))
+    return yaw, pitch, roll
+
+
+def crop_box(shape: tuple, bbox) -> tuple[int, int, int, int]:
+    """Clip a float bbox to the frame as integer (x1, y1, x2, y2)."""
+    height, width = shape[:2]
+    x1, y1 = max(0, int(bbox[0])), max(0, int(bbox[1]))
+    x2, y2 = min(width, int(np.ceil(bbox[2]))), min(height, int(np.ceil(bbox[3])))
+    return x1, y1, max(x1, x2), max(y1, y2)
+
+
+def laplacian_variance(gray: np.ndarray) -> float:
+    return float(cv2.Laplacian(gray, cv2.CV_64F).var())
+
+
+def _sharpness(gray: np.ndarray) -> float:
+    # fixed size so big and small faces compare; median so sensor noise does not read as detail
+    small = cv2.resize(gray, (112, 112), interpolation=cv2.INTER_AREA)
+    return laplacian_variance(cv2.medianBlur(small, 3))
+
+
+def _block_mask(crop: np.ndarray, gray: np.ndarray) -> np.ndarray:
+    """Flat, colourless, near-black or mid-gray areas: what lost macroblocks look like."""
+    spread = crop.max(axis=2).astype(int) - crop.min(axis=2)
+    level = gray.astype(int)
+    pure = (spread <= 12) & (
+        (level <= CONSTANTS["block_black_max"])
+        | (np.abs(level - 128) <= CONSTANTS["block_gray_tolerance"])
+    )
+    values = gray.astype(np.float32)
+    mean = cv2.blur(values, (5, 5))
+    flat = cv2.blur(values * values, (5, 5)) - mean * mean < 16
+    kernel = np.ones((5, 5), np.uint8)
+    core = (pure & flat).astype(np.uint8)
+    mask = cv2.dilate(core, kernel) & pure.astype(np.uint8)
+    return cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
+
+
+def _line_mask(gray: np.ndarray, blocks: np.ndarray) -> np.ndarray:
+    """Long thin dark lines (cracks). Eyebrows or glasses frames can trigger it too."""
+    smooth = cv2.medianBlur(gray, 3)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+    dark = cv2.morphologyEx(smooth, cv2.MORPH_BLACKHAT, kernel) > CONSTANTS["crack_blackhat_min"]
+    dark = dark.astype(np.uint8) & (1 - cv2.dilate(blocks, np.ones((7, 7), np.uint8)))
+    mask = np.zeros_like(dark)
+    width = gray.shape[1]
+    lines = cv2.HoughLinesP(
+        dark * 255, 1, np.pi / 180, threshold=max(10, width // 8),
+        minLineLength=max(10, width // 4), maxLineGap=2,
+    )
+    if lines is not None:
+        for x1, y1, x2, y2 in lines.reshape(-1, 4):
+            cv2.line(mask, (int(x1), int(y1)), (int(x2), int(y2)), 1, 3)
+    return mask & cv2.dilate(dark, np.ones((3, 3), np.uint8))
+
+
+def _boundary_ratio(gray: np.ndarray, x0: int, y0: int) -> float:
+    """Mean pixel step across the frame's 8x8 JPEG grid divided by the step inside blocks."""
+    values = gray.astype(np.float32)
+    across, inside = [], []
+    for axis, origin in ((1, x0), (0, y0)):
+        steps = np.abs(np.diff(values, axis=axis))
+        on_grid = (origin + np.arange(steps.shape[axis]) + 1) % 8 == 0
+        if on_grid.any() and not on_grid.all():
+            across.append(float(np.compress(on_grid, steps, axis=axis).mean()))
+            inside.append(float(np.compress(~on_grid, steps, axis=axis).mean()))
+    if not across:
+        return 1.0
+    return (float(np.mean(across)) + 0.5) / (float(np.mean(inside)) + 0.5)
+
+
+def quality_metrics(frame: np.ndarray, bbox, score: float, landmarks) -> dict:
+    """All metrics and raw values for one detected face in a BGR frame."""
+    x1, y1, x2, y2 = crop_box(frame.shape, bbox)
+    height_px = float(bbox[3] - bbox[1])
+    yaw, pitch, roll = head_pose(landmarks)
+    result = dict.fromkeys((*DEFAULT_WEIGHTS, *RAW_NAMES), 0.0)
+    result.update(
+        face_size=float(np.clip(height_px / CONSTANTS["full_face_height_px"], 0, 1)),
+        det_score=float(np.clip(score, 0, 1)),
+        frontalness=float(
+            np.clip(1 - abs(yaw) / CONSTANTS["yaw_zero_deg"], 0, 1)
+            * np.clip(1 - abs(pitch) / CONSTANTS["pitch_zero_deg"], 0, 1)
+            * np.clip(1 - abs(roll) / CONSTANTS["roll_zero_deg"], 0, 1)
+        ),
+        face_height_px=height_px, yaw_deg=yaw, pitch_deg=pitch, roll_deg=roll,
+    )
+    if x2 - x1 < 8 or y2 - y1 < 8:  # nothing usable inside the frame
+        result.update(corruption=1.0, blockiness=1.0)
+        return result
+
+    crop = frame[y1:y2, x1:x2]
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    sharp = _sharpness(gray)
+    brightness, contrast = float(gray.mean()), float(gray.std())
+    blocks = _block_mask(crop, gray)
+    lines = _line_mask(gray, blocks)
+    ratio = _boundary_ratio(gray, x1, y1)
+    result.update(
+        sharpness=sharp / (sharp + CONSTANTS["sharpness_half_point"]),
+        exposure=float(
+            np.interp(brightness, CONSTANTS["brightness_ramp"], [0, 1, 1, 0])
+            * min(contrast / CONSTANTS["full_contrast_std"], 1)
+        ),
+        corruption=float((blocks | lines).mean()),
+        blockiness=float(np.clip(ratio - 1, 0, 1)),
+        sharpness_laplacian_var=sharp, brightness=brightness, contrast=contrast,
+        block_fraction=float(blocks.mean()), line_fraction=float(lines.mean()),
+        block_boundary_ratio=ratio,
+    )
+    return result
+
+
+def combined_score(metrics: dict, weights: dict = DEFAULT_WEIGHTS) -> float:
+    """Weighted sum of the metrics, with the higher-is-worse ones inverted."""
+    unknown = set(weights) - set(DEFAULT_WEIGHTS)
+    if unknown:
+        raise ValueError(f"unknown metric(s) in weights: {sorted(unknown)}")
+    return float(sum(
+        weight * (1 - metrics[name] if name in HIGHER_IS_WORSE else metrics[name])
+        for name, weight in weights.items()
+    ))

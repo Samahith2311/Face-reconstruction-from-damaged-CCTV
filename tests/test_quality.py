@@ -1,0 +1,132 @@
+import cv2
+import numpy as np
+import pytest
+
+from forensiface.select.quality import (
+    DEFAULT_WEIGHTS,
+    combined_score,
+    head_pose,
+    quality_metrics,
+)
+from forensiface.utils.align import ARCFACE_112, FFHQ_512, align_face, similarity_transform
+
+BOX = [20, 20, 180, 180]
+# frontal landmarks placed inside BOX
+FRONTAL = ARCFACE_112 * 1.4 + 22
+
+
+def textured(seed=0):
+    """Coloured shapes on a mid-brightness background: sharp, well exposed, undamaged."""
+    rng = np.random.default_rng(seed)
+    frame = np.full((200, 200, 3), (90, 140, 170), np.uint8)
+    for _ in range(120):
+        x, y = (int(v) for v in rng.integers(0, 190, 2))
+        level = int(rng.integers(30, 230))
+        colour = (level - 20, level, level + 20)  # tinted, so never read as a gray block
+        cv2.rectangle(frame, (x, y), (x + 9, y + 9), colour, -1)
+    return frame
+
+
+def metrics(frame, landmarks=FRONTAL, box=BOX):
+    return quality_metrics(frame, box, 0.9, landmarks)
+
+
+def test_blur_lowers_sharpness_even_with_salt_and_pepper_noise():
+    sharp = textured()
+    blurred = cv2.GaussianBlur(sharp, (0, 0), 4)
+    noisy = blurred.copy()
+    draw = np.random.default_rng(1).random((200, 200))
+    noisy[draw < 0.01] = 0
+    noisy[draw > 0.99] = 255
+
+    assert metrics(sharp)["sharpness"] > metrics(blurred)["sharpness"] + 0.3
+    assert metrics(sharp)["sharpness"] > metrics(noisy)["sharpness"] + 0.3
+
+
+@pytest.mark.parametrize("gray", [0, 128])
+def test_blocks_raise_corruption_in_proportion(gray):
+    clean = textured()
+    damaged = clean.copy()
+    damaged[20:100, 20:180] = gray  # top half of the face box
+
+    assert metrics(clean)["corruption"] < 0.05
+    assert abs(metrics(damaged)["corruption"] - 0.5) < 0.1
+
+
+def test_crack_lines_raise_corruption():
+    clean = np.full((200, 200, 3), (90, 140, 170), np.uint8)
+    cracked = clean.copy()
+    for start, end in (((20, 40), (180, 90)), ((40, 180), (150, 20))):
+        cv2.line(cracked, start, end, (20, 20, 20), 2, cv2.LINE_AA)
+
+    assert metrics(clean)["line_fraction"] == 0
+    assert metrics(cracked)["line_fraction"] > 0.01
+
+
+def test_exposure_penalizes_dark_bright_and_flat():
+    normal = textured()
+    dark = (normal * 0.1).astype(np.uint8)
+    bright = np.clip(normal.astype(int) + 150, 0, 255).astype(np.uint8)
+    flat = np.full_like(normal, (90, 140, 170))
+    good = metrics(normal)["exposure"]
+
+    assert good > 0.7
+    for bad in (dark, bright, flat):
+        assert metrics(bad)["exposure"] < good - 0.4
+
+
+def test_blockiness_detects_an_8x8_grid():
+    smooth = cv2.GaussianBlur(textured(), (0, 0), 3)
+    ok, buffer = cv2.imencode(".jpg", smooth, [cv2.IMWRITE_JPEG_QUALITY, 8])
+    assert ok
+    jpeg = cv2.imdecode(buffer, cv2.IMREAD_COLOR)
+
+    assert metrics(smooth)["blockiness"] < 0.1
+    assert metrics(jpeg)["blockiness"] > metrics(smooth)["blockiness"] + 0.2
+
+
+def test_frontalness_drops_when_turned_tilted_or_nodding():
+    frame = textured()
+    frontal = metrics(frame)["frontalness"]
+    turned, nodding = FRONTAL.copy(), FRONTAL.copy()
+    turned[2, 0] += 15
+    nodding[2, 1] += 12
+    angle = np.deg2rad(30)
+    rotation = np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]])
+    tilted = (FRONTAL - FRONTAL.mean(0)) @ rotation.T + FRONTAL.mean(0)
+
+    assert frontal > 0.95
+    for points in (turned, nodding, tilted):
+        assert metrics(frame, points)["frontalness"] < frontal - 0.2
+    assert head_pose(tilted)[2] == pytest.approx(30, abs=1)
+    assert metrics(frame, np.zeros((5, 2)))["frontalness"] == 0
+
+
+def test_face_size_and_box_outside_the_frame():
+    frame = textured()
+    assert metrics(frame, box=[0, 0, 56, 56])["face_size"] == 0.5
+    outside = metrics(frame, box=[300, 300, 400, 400])
+    assert outside["sharpness"] == 0 and outside["corruption"] == 1
+
+
+def test_score_is_weighted_sum_and_keeps_every_metric_separate():
+    result = metrics(textured())
+    assert set(DEFAULT_WEIGHTS) <= set(result)
+    assert all(0 <= result[name] <= 1 for name in DEFAULT_WEIGHTS)
+    assert sum(DEFAULT_WEIGHTS.values()) == pytest.approx(1)
+    assert combined_score(result, {"corruption": 1.0}) == pytest.approx(1 - result["corruption"])
+    assert combined_score(result, {"sharpness": 2.0}) == pytest.approx(2 * result["sharpness"])
+    with pytest.raises(ValueError):
+        combined_score(result, {"sharpnes": 1.0})
+
+
+def test_alignment_maps_landmarks_onto_the_template():
+    angle, scale = 0.4, 2.5
+    rotation = np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]])
+    moved = scale * ARCFACE_112 @ rotation.T + [300, 120]
+    matrix = similarity_transform(moved, ARCFACE_112)
+
+    np.testing.assert_allclose(moved @ matrix[:, :2].T + matrix[:, 2], ARCFACE_112, atol=1e-6)
+    frame = np.zeros((600, 800, 3), np.uint8)
+    assert align_face(frame, moved, 112).shape == (112, 112, 3)
+    assert align_face(frame, FFHQ_512, 512).shape == (512, 512, 3)
