@@ -1,4 +1,4 @@
-"""Damage a video with a preset and save aligned clean/damaged frames plus metadata.
+r"""Damage a video with a preset and save aligned clean/damaged frames plus metadata.
 
     python scripts/simulate_damage.py --input data/raw/clip.mp4 --preset severe --seed 42 \
         --out data/damaged/
