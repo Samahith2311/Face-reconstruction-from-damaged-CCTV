@@ -2,8 +2,11 @@
 
 A research project on trustworthy forensic face reconstruction from damaged CCTV footage.
 
-**Step 1 (current):** project setup and a seeded CCTV damage simulator that produces damaged
-footage with aligned clean ground truth. Reconstruction is not built yet.
+- **Step 1:** a seeded CCTV damage simulator that produces damaged footage with aligned clean
+  ground truth.
+- **Step 2:** face detection, tracking, quality scoring and best-frame selection.
+
+Restoration, fusion, confidence maps and a dashboard are not built yet.
 
 ## Setup (Windows, PowerShell)
 
@@ -15,7 +18,13 @@ py -3.11 -m venv venv            # or, with uv: uv venv --python 3.11 --seed ven
 venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements.txt  # includes the CUDA PyTorch wheel (large download)
+pip uninstall -y onnxruntime onnxruntime-gpu
+pip install --no-deps onnxruntime-gpu==1.32.0
 ```
+
+The last two lines are required for GPU detection. `insightface` depends on the CPU
+`onnxruntime`, which overwrites the GPU build because both install the same module. Repeat them
+after any reinstall. `pip check` will then report `onnxruntime` as missing; that is expected.
 
 If PowerShell blocks activation, run `Set-ExecutionPolicy -Scope Process RemoteSigned` first.
 
@@ -83,3 +92,91 @@ damage_video("data/raw/clip.mp4", "data/damaged", sim, preset="custom")
 ```powershell
 pytest
 ```
+
+## Step 2: face detection and best-frame selection
+
+### Detector
+
+InsightFace SCRFD (`det_10g.onnx` from the `buffalo_l` pack). The first run downloads about
+280 MB into `models/`, which git ignores. It uses CUDA and falls back to CPU, and prints the
+provider in use. **InsightFace's public models are licensed for non-commercial research only.**
+
+### Usage
+
+```powershell
+python scripts/select_frames.py --video data/damaged/<run>/damaged.mp4 `
+    --clean-dir data/damaged/<run>/clean --out outputs/<run>/ --k 8
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--k` | 8 | frames to select (fewer if not enough qualify) |
+| `--min-gap` | 3 | two selected frames are at least this many source frames apart |
+| `--track` | `longest` | follow the `longest` track, or the one with the highest total `quality` |
+| `--clean-dir` | none | aligned clean PNGs; also writes `eval.json` |
+
+`--out` must not exist yet. `outputs/` is git-ignored because it holds face crops.
+
+| Output | Content |
+|---|---|
+| `frame_scores.csv` | one row per source frame: face, track, box, every metric, score, decision, reason |
+| `faces.csv` | one row per detected face, including faces outside the main track |
+| `selection.json` | selected frames, config, weights, metric constants, detector, provider, versions |
+| `crops/` | aligned 112x112 (ArcFace template) and 512x512 (FFHQ template) crops, selected only |
+| `contact_sheet.png` | selected 512 crops labelled with frame index, source index and score |
+| `eval.json` | ground-truth comparison, see below |
+| `custody_log.jsonl` | SHA-256, UTC time, step and role of every input and output file |
+
+`index` is the frame number in the damaged video and in `clean/`; `source_index` is the frame
+number in the original footage. They differ when frames were dropped. Dropped frames are known
+only if the simulator's `metadata.json` sits next to the video.
+
+Every row has a `decision`: `selected`, `too_close_to_selected_source_frame_N`,
+`ranked_below_top_k`, `not_main_track`, or `no_face`. A `no_face` row has a `reason`:
+`frame_dropped`, `black_frame`, `no_detection` or `detector_failed: ...`.
+
+The custody log records what was written. It is not signed or tamper-proof.
+
+### Quality metrics
+
+All are in [0, 1] and stored separately. Raw values (Laplacian variance, angles, brightness and
+so on) are stored beside them. These are hand-set heuristics, not validated measurements.
+
+| Metric | Default weight | Meaning |
+|---|---|---|
+| `sharpness` | 0.25 | Laplacian variance of the grayscale face at 112x112, median-filtered, skipping pixels flagged as corrupted; `v / (v + 100)` |
+| `frontalness` | 0.20 | from 5-point landmarks: falls with estimated yaw, pitch and roll (2D proxies) |
+| `face_size` | 0.15 | box height / 112, capped at 1 |
+| `det_score` | 0.15 | detector confidence |
+| `exposure` | 0.10 | 1 when mean brightness is 70-180 and gray standard deviation at least 40 |
+| `corruption` | 0.10 | **higher is worse**: fraction of the crop in flat black/gray blocks or long dark lines |
+| `blockiness` | 0.05 | **higher is worse**: pixel steps on the 8x8 JPEG grid relative to steps inside blocks |
+
+Score = sum of weight x metric, using `1 - value` for `corruption` and `blockiness`. Weights are
+`DEFAULT_WEIGHTS` in `src/forensiface/select/quality.py`; pass other `weights` to
+`run_selection` for ablation.
+
+Known weaknesses:
+
+- `corruption` has a small weight: a block over 13% of a face costs only about 0.013.
+- The crack heuristic can fire on eyebrows or glasses, and the block heuristic on flat black hair.
+- Sensor noise and cracks that go undetected can still affect `sharpness`.
+
+### Tracking
+
+Greedy IoU matching (threshold 0.3), surviving up to 10 missed frames. Overlap is the only cue,
+so fast motion or a long gap starts a new track, and only one track is selected from.
+
+### Ground-truth evaluation
+
+The reference is **the same detector run on the clean frames**, not hand labels.
+
+| Field | Meaning |
+|---|---|
+| `detection_recall` | of frames with a main-track face when clean, the fraction with a box at IoU >= 0.3 when damaged |
+| `mean_iou` | over those matched frames only, so it is never below 0.3 |
+| `spearman_score_vs_psnr` | rank correlation of quality score with PSNR of the damaged face box against the clean one |
+| `spearman_score_vs_sharpness_ratio` | same, against damaged / clean Laplacian variance (noise raises this ratio) |
+
+Dropped frames have no clean counterpart and are excluded; `dropped_frames_excluded` counts them.
+Neighbouring frames are not independent samples, so treat the correlations as descriptive.
