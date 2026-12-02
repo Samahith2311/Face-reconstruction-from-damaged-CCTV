@@ -81,10 +81,13 @@ def laplacian_variance(gray: np.ndarray) -> float:
     return float(cv2.Laplacian(gray, cv2.CV_64F).var())
 
 
-def _sharpness(gray: np.ndarray) -> float:
+def _sharpness(gray: np.ndarray, damaged: np.ndarray) -> float:
     # fixed size so big and small faces compare; median so sensor noise does not read as detail
-    small = cv2.resize(gray, (112, 112), interpolation=cv2.INTER_AREA)
-    return laplacian_variance(cv2.medianBlur(small, 3))
+    small = cv2.medianBlur(cv2.resize(gray, (112, 112), interpolation=cv2.INTER_AREA), 3)
+    # leave out damaged pixels, or the hard edges of blocks and cracks would count as detail
+    skip = cv2.resize(damaged.astype(np.uint8), (112, 112), interpolation=cv2.INTER_NEAREST)
+    keep = cv2.dilate(skip, np.ones((5, 5), np.uint8)) == 0
+    return float(cv2.Laplacian(small, cv2.CV_64F)[keep].var()) if keep.sum() >= 112 else 0.0
 
 
 def _block_mask(crop: np.ndarray, gray: np.ndarray) -> np.ndarray:
@@ -159,10 +162,10 @@ def quality_metrics(frame: np.ndarray, bbox, score: float, landmarks) -> dict:
 
     crop = frame[y1:y2, x1:x2]
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-    sharp = _sharpness(gray)
     brightness, contrast = float(gray.mean()), float(gray.std())
     blocks = _block_mask(crop, gray)
     lines = _line_mask(gray, blocks)
+    sharp = _sharpness(gray, blocks | lines)
     ratio = _boundary_ratio(gray, x1, y1)
     result.update(
         sharpness=sharp / (sharp + CONSTANTS["sharpness_half_point"]),

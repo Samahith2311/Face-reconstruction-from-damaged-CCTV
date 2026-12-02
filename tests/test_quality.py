@@ -130,3 +130,12 @@ def test_alignment_maps_landmarks_onto_the_template():
     frame = np.zeros((600, 800, 3), np.uint8)
     assert align_face(frame, moved, 112).shape == (112, 112, 3)
     assert align_face(frame, FFHQ_512, 512).shape == (512, 512, 3)
+
+
+def test_damage_edges_do_not_count_as_sharpness():
+    blurred = cv2.GaussianBlur(textured(), (0, 0), 3)
+    blocked = blurred.copy()
+    blocked[40:90, 40:120] = 0
+    blocked[120:150, 60:150] = 128
+
+    assert metrics(blocked)["sharpness"] < metrics(blurred)["sharpness"] + 0.03
