@@ -41,9 +41,21 @@ def read_frames(path: Path | str) -> Iterator[np.ndarray]:
 
 
 def open_writer(path: Path | str, fps: float, size: tuple[int, int]) -> cv2.VideoWriter:
-    """Open a video writer for frames of the given (width, height)."""
-    codec = "XVID" if Path(path).suffix.lower() == ".avi" else "mp4v"
-    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*codec), fps, size)
+    """Open a video writer for frames of the given (width, height).
+
+    Odd sizes need an .avi path: OpenCV's FFmpeg writers silently crop them to even.
+    """
+    avi = Path(path).suffix.lower() == ".avi"
+    if size[0] % 2 or size[1] % 2:
+        if not avi:
+            raise ValueError(f"odd frame size {size} needs an .avi output: {path}")
+        # OpenCV's built-in MJPEG writer is the one that keeps odd sizes
+        writer = cv2.VideoWriter(
+            str(path), cv2.CAP_OPENCV_MJPEG, cv2.VideoWriter_fourcc(*"MJPG"), fps, size
+        )
+    else:
+        codec = "XVID" if avi else "mp4v"
+        writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*codec), fps, size)
     if not writer.isOpened():
         raise OSError(f"cannot write video: {path}")
     return writer
