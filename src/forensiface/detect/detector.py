@@ -1,0 +1,71 @@
+"""Face detection behind a small interface.
+
+A detector is anything with ``detect(frame) -> list[Detection]`` and ``info() -> dict``.
+InsightFace's public models are licensed for non-commercial research use only.
+"""
+
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import torch  # noqa: F401  (imported first: loads the CUDA/cuDNN DLLs onnxruntime-gpu needs)
+from insightface.app import FaceAnalysis
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+MODEL_PACK = "buffalo_l"
+_CPU = "CPUExecutionProvider"
+
+
+@dataclass
+class Detection:
+    bbox: np.ndarray  # x1, y1, x2, y2 in pixels
+    score: float
+    landmarks: np.ndarray  # (5, 2): image-left eye, image-right eye, nose, mouth left, mouth right
+    embedding: np.ndarray | None = None  # not computed yet; reserved for identity checks
+
+
+class FaceDetector:
+    """InsightFace SCRFD detector. Tries CUDA, falls back to CPU."""
+
+    def __init__(self, det_thresh: float = 0.5, use_gpu: bool = True, root: Path = PROJECT_ROOT):
+        self.det_thresh = det_thresh
+        providers = ["CUDAExecutionProvider", _CPU] if use_gpu else [_CPU]
+        try:
+            self._load(root, providers)
+        except Exception as error:  # ORT raises assorted types when CUDA is unusable
+            if not use_gpu:
+                raise
+            print(f"GPU provider failed, falling back to CPU: {error}", file=sys.stderr)
+            self._load(root, [_CPU])
+        print(f"detector provider: {self.provider}")
+
+    def _load(self, root: Path, providers: list[str]) -> None:
+        # models land in <root>/models/buffalo_l, which is git-ignored
+        self._app = FaceAnalysis(
+            name=MODEL_PACK, root=str(root), allowed_modules=["detection"], providers=providers
+        )
+        self._app.prepare(ctx_id=0, det_thresh=self.det_thresh)
+        self._app.get(np.zeros((640, 640, 3), np.uint8))  # fail now, not on the first real frame
+        # ORT can drop to CPU silently, so report what the session really uses
+        self.provider = self._app.det_model.session.get_providers()[0]
+        self.model_path = Path(self._app.det_model.model_file)
+
+    def detect(self, frame: np.ndarray) -> list[Detection]:
+        return [
+            Detection(
+                bbox=np.asarray(face.bbox, dtype=float),
+                score=float(face.det_score),
+                landmarks=np.asarray(face.kps, dtype=float),
+            )
+            for face in self._app.get(frame)
+        ]
+
+    def info(self) -> dict:
+        return {
+            "name": f"insightface SCRFD ({MODEL_PACK})",
+            "provider": self.provider,
+            "det_thresh": self.det_thresh,
+            "det_size": [list(size) for size in np.atleast_2d(self._app.det_size).tolist()],
+            "model_path": str(self.model_path),
+        }
