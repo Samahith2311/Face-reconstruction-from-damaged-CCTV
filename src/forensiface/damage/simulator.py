@@ -1,7 +1,7 @@
 """Seeded, reproducible CCTV damage simulator.
 
-Pipeline order follows a real camera: lens (cracks), optics (blur), sensor (downscale, noise),
-codec (JPEG), transmission (macroblock occlusion), then the destruction ending and frame drops.
+Per-frame order: downscale, blur, noise, JPEG, cracked-lens overlay (drawn on top so it stays
+visible), macroblock occlusion, destruction ending. Dropped frames are skipped entirely.
 """
 
 import hashlib
@@ -106,8 +106,13 @@ class CCTVDamageSimulator:
         out = frame.copy()
         height, width = out.shape[:2]
 
-        if "cracks" in cfg:
-            _draw_cracks(out, self.crack_lines(width, height))
+        if "downscale" in cfg:
+            factor = cfg["downscale"]["factor"]
+            small = cv2.resize(
+                out, (max(1, width // factor), max(1, height // factor)),
+                interpolation=cv2.INTER_AREA,
+            )
+            out = cv2.resize(small, (width, height), interpolation=cv2.INTER_LINEAR)
 
         if "gaussian_blur" in cfg:
             out = cv2.GaussianBlur(out, (0, 0), cfg["gaussian_blur"]["sigma"])
@@ -119,14 +124,6 @@ class CCTVDamageSimulator:
             angle = float(rng.uniform(0, 180))
             out = cv2.filter2D(out, -1, _motion_kernel(length, angle))
             record["motion_blur"] = {"length": length, "angle": angle}
-
-        if "downscale" in cfg:
-            factor = cfg["downscale"]["factor"]
-            small = cv2.resize(
-                out, (max(1, width // factor), max(1, height // factor)),
-                interpolation=cv2.INTER_AREA,
-            )
-            out = cv2.resize(small, (width, height), interpolation=cv2.INTER_LINEAR)
 
         if "gaussian_noise" in cfg:
             rng = self._rng("gaussian_noise", index)
@@ -144,6 +141,9 @@ class CCTVDamageSimulator:
                 raise OSError("JPEG encoding failed")
             out = cv2.imdecode(buffer, cv2.IMREAD_COLOR)
             record["jpeg"] = {"quality": quality}
+
+        if "cracks" in cfg:
+            _draw_cracks(out, self.crack_lines(width, height))
 
         if "occlusion" in cfg:
             p = cfg["occlusion"]
