@@ -9,8 +9,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-import torch  # noqa: F401  (imported first: loads the CUDA/cuDNN DLLs onnxruntime-gpu needs)
-from insightface.app import FaceAnalysis
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 MODEL_PACK = "buffalo_l"
@@ -41,6 +39,10 @@ class FaceDetector:
         print(f"detector provider: {self.provider}")
 
     def _load(self, root: Path, providers: list[str]) -> None:
+        # imported here so Detection can be used without loading torch or onnxruntime
+        import torch  # noqa: F401  (first: loads the CUDA/cuDNN DLLs onnxruntime-gpu needs)
+        from insightface.app import FaceAnalysis
+
         # models land in <root>/models/buffalo_l, which is git-ignored
         self._app = FaceAnalysis(
             name=MODEL_PACK, root=str(root), allowed_modules=["detection"], providers=providers
