@@ -2,6 +2,9 @@
 
     python scripts/simulate_damage.py --input data/raw/clip.mp4 --preset severe --seed 42 \
         --out data/damaged/
+
+Writes <out>/<input>_<preset>_seed<seed>/ with the damaged video (damaged.mp4, or damaged.avi for
+odd frame sizes), clean/ and damaged/ PNGs, and metadata.json.
 """
 
 import argparse
@@ -11,7 +14,9 @@ from forensiface.damage.simulator import PRESETS, CCTVDamageSimulator, damage_vi
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Simulate CCTV damage on a video.")
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--input", required=True, help="input video file")
     parser.add_argument("--preset", choices=PRESETS, default="medium")
     parser.add_argument("--seed", type=int, default=42, help="same seed, same damage")

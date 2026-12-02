@@ -53,7 +53,8 @@ Presets:
 Each run writes `data/damaged/<input>_<preset>_seed<seed>/`:
 
 ```
-damaged.mp4      damaged video (damaged.avi if the width or height is odd)
+damaged.mp4      damaged video; damaged.avi instead if the width or height is odd
+                 (metadata.json "output_file" always names the one written)
 clean/           ground-truth PNGs
 damaged/         damaged PNGs; damaged/000007.png pairs with clean/000007.png
 metadata.json    input, preset, seed, parameters, per-frame random values,
@@ -64,7 +65,7 @@ Notes:
 
 - Dropped frames appear in neither folder. `frames[i].source_index` maps back to the input, and
   `dropped_frames` lists the missing source indices.
-- Use the PNGs for training and evaluation. `damaged.mp4` is re-encoded, so it adds its own loss.
+- Use the PNGs for training and evaluation. The damaged video is re-encoded, so it adds its own loss.
 - An existing run folder is never overwritten. Delete it to repeat a run.
 - The same input, preset, seed and library versions give the same output.
 
