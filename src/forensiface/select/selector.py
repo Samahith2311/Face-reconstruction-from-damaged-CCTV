@@ -9,15 +9,20 @@ import numpy as np
 
 from forensiface.detect.track import IoUTracker
 from forensiface.select.quality import (
+    DEFAULT_GATES,
     DEFAULT_WEIGHTS,
+    GATE_NAMES,
     RAW_NAMES,
-    combined_score,
+    gate_values,
     quality_metrics,
+    weighted_sum,
 )
 
 TRACK_MODES = ("longest", "quality")
 BBOX_FIELDS = ("x1", "y1", "x2", "y2")
-FACE_FIELDS = ("track_id", *BBOX_FIELDS, *DEFAULT_WEIGHTS, *RAW_NAMES, "score")
+FACE_FIELDS = (
+    "track_id", *BBOX_FIELDS, *DEFAULT_WEIGHTS, *RAW_NAMES, "weighted_sum", *GATE_NAMES, "score",
+)
 ROW_FIELDS = (
     "source_index", "index", "has_face", "n_faces", *FACE_FIELDS, "selected", "decision", "reason",
 )
@@ -32,6 +37,7 @@ def detect_faces(
     detector,
     weights: dict = DEFAULT_WEIGHTS,
     tracker: IoUTracker | None = None,
+    gates: dict = DEFAULT_GATES,
 ) -> tuple[list[dict], list[dict]]:
     """Detect, track and score. Returns (one record per frame, one record per face)."""
     tracker = tracker or IoUTracker()
@@ -51,12 +57,15 @@ def detect_faces(
         per_frame.append({"index": index, "n_faces": len(detections), "reason": reason})
         for track_id, found in zip(ids, detections, strict=True):
             metrics = quality_metrics(frame, found.bbox, found.score, found.landmarks)
+            total, gated = weighted_sum(metrics, weights), gate_values(metrics, gates)
             faces.append({
                 "index": index,
                 "track_id": track_id,
                 **dict(zip(BBOX_FIELDS, (float(v) for v in found.bbox), strict=True)),
                 **metrics,
-                "score": combined_score(metrics, weights),
+                "weighted_sum": total,
+                **gated,
+                "score": total * gated["gate"],
                 "landmarks": np.asarray(found.landmarks, dtype=float),
             })
     return per_frame, faces
@@ -80,24 +89,33 @@ def main_track(faces: list[dict], mode: str = "longest") -> int | None:
     return max(tracks, key=lambda t: (*(tracks[t][name] for name in order), -t), default=None)
 
 
-def pick_best(candidates: list[tuple[int, float]], k: int, min_gap: int) -> dict[int, str]:
+def pick_best(
+    candidates: list[tuple[int, float]], k: int, min_gap: int, gated: dict[int, float] | None = None
+) -> dict[int, str]:
     """Greedy best-first pick over (position, score), keeping picks ``min_gap`` frames apart.
 
+    ``gated`` maps gated-out positions to their weighted sum. They are only picked when fewer
+    than ``k`` candidates survive the gates, after all survivors, best weighted sum first.
     Returns the decision for every candidate position. Fewer than ``k`` may be selected.
     """
     if k < 1 or min_gap < 1:
         raise ValueError("k and min_gap must be at least 1")
     chosen: list[int] = []
     decisions: dict[int, str] = {}
-    for position, _ in sorted(candidates, key=lambda c: (-c[1], c[0])):
+    gated = gated or {}
+    fill_with_gated = len(candidates) - len(gated) < k
+    order = sorted(candidates, key=lambda c: (c[0] in gated, -gated.get(c[0], c[1]), c[0]))
+    for position, _ in order:
         near = next((c for c in chosen if abs(position - c) < min_gap), None)
-        if near is not None:
+        if position in gated and not fill_with_gated:
+            decisions[position] = "gated_out"
+        elif near is not None:
             decisions[position] = f"too_close_to_selected_source_frame_{near}"
         elif len(chosen) >= k:
             decisions[position] = "ranked_below_top_k"
         else:
             chosen.append(position)
-            decisions[position] = "selected"
+            decisions[position] = "selected_despite_gate" if position in gated else "selected"
     return decisions
 
 
@@ -114,9 +132,10 @@ def build_rows(
     by_frame: dict[int, list[dict]] = {}
     for face in faces:
         by_frame.setdefault(face["index"], []).append(face)
+    on_track = [(source_indices[f["index"]], f) for f in faces if f["track_id"] == track]
     decisions = pick_best(
-        [(source_indices[f["index"]], f["score"]) for f in faces if f["track_id"] == track],
-        k, min_gap,
+        [(source, f["score"]) for source, f in on_track], k, min_gap,
+        {source: f["weighted_sum"] for source, f in on_track if f["gate"] == 0},
     )
 
     rows = []
@@ -131,7 +150,7 @@ def build_rows(
             face = max(found, key=lambda f: (f["track_id"] == track, f["score"]))
             row.update({name: face[name] for name in FACE_FIELDS}, has_face="yes")
             row["decision"] = decisions[source] if face["track_id"] == track else "not_main_track"
-            row["selected"] = "yes" if row["decision"] == "selected" else "no"
+            row["selected"] = "yes" if row["decision"].startswith("selected") else "no"
         rows.append(row)
     for source in dropped:
         row = dict.fromkeys(ROW_FIELDS, "")

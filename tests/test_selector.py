@@ -161,3 +161,57 @@ def test_real_detector_end_to_end(tmp_path):
     assert result["frames_with_face"] > 0
     assert result["selected"]
     assert (tmp_path / "out" / "contact_sheet.png").is_file()
+
+
+def test_gates_remove_the_right_frames():
+    tiny = Detection(np.array([40, 40, 60, 60.0]), 0.9, ARCFACE_112 * 0.18 + [40, 40])
+    blocked = image()
+    blocked[40:90, 40:120] = 0
+    frames = [image(), image(), image(), blocked, image()]
+    detector = FakeDetector([[face()], [face(score=0.3)], [tiny], [face()], [face()]])
+    # one track per frame would hide the tiny face, so every row is judged on the same track
+    per_frame, faces = detect_faces(frames, detector)
+    for found in faces:
+        found["track_id"] = 0
+    rows = build_rows(per_frame, faces, 0, 2, 1, [0, 1, 2, 3, 4])
+
+    assert [r["det_gate"] for r in rows] == [1, 0, 1, 1, 1]
+    assert [r["size_gate"] for r in rows] == [1, 1, 0, 1, 1]
+    assert [r["corruption_gate"] for r in rows] == [1, 1, 1, 0, 1]
+    assert [r["decision"] for r in rows] == [
+        "selected", "gated_out", "gated_out", "gated_out", "selected",
+    ]
+    assert all(r["weighted_sum"] > 0 for r in rows)
+
+
+def test_gated_frames_fill_in_only_when_fewer_than_k_survive():
+    candidates = [(0, 0.8), (5, 0.0), (10, 0.0)]
+    gated = {5: 0.4, 10: 0.7}  # position: weighted sum, used to rank gated frames
+
+    assert pick_best(candidates, 1, 3, gated) == {0: "selected", 5: "gated_out", 10: "gated_out"}
+    assert pick_best(candidates, 2, 3, gated) == {
+        0: "selected", 10: "selected_despite_gate", 5: "ranked_below_top_k",
+    }
+    # two survive and k is 2: no gated fill, even though min_gap leaves only one pick
+    assert pick_best([(0, 0.8), (1, 0.7), (9, 0.0)], 2, 3, {9: 0.9})[9] == "gated_out"
+
+
+def test_selection_json_records_gating_and_settings(damaged_run, tmp_path):
+    out = tmp_path / "out"
+    gates = {"min_det_score": 0.95, "min_face_px": 24, "max_corruption": 0.4}
+    config_file = tmp_path / "gates.yaml"
+    config_file.write_text("min_det_score: 0.95\n", encoding="utf-8")
+    result = run_selection(damaged_run / "damaged.mp4", out, FakeDetector(), k=3,
+                           gates=gates, config_file=config_file)
+
+    saved = json.loads((out / "selection.json").read_text(encoding="utf-8"))
+    assert saved["config"]["gates"] == {**gates, "corruption_gate_start": 0.05}
+    assert saved["config"]["config_file"] == str(config_file)
+    assert saved["gating"]["survivors"] == 0
+    assert saved["gating"]["fewer_than_k_survived"] is True
+    assert saved["gating"]["gated_frames_selected"] == [s["source_index"] for s in saved["selected"]]
+    assert len(result["selected"]) == 3 and all(s["gated"] for s in result["selected"])
+    header = (out / "frame_scores.csv").read_text(encoding="utf-8").splitlines()[0].split(",")
+    assert {"weighted_sum", "corruption_gate", "det_gate", "size_gate", "gate", "score"} <= set(header)
+    log = [json.loads(line) for line in (out / "custody_log.jsonl").read_text().splitlines()]
+    assert str(config_file.resolve()) in [entry["path"] for entry in log]

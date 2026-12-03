@@ -5,6 +5,7 @@ import pytest
 from forensiface.select.quality import (
     DEFAULT_WEIGHTS,
     combined_score,
+    gate_values,
     head_pose,
     quality_metrics,
 )
@@ -139,3 +140,37 @@ def test_damage_edges_do_not_count_as_sharpness():
     blocked[120:150, 60:150] = 128
 
     assert metrics(blocked)["sharpness"] < metrics(blurred)["sharpness"] + 0.03
+
+
+@pytest.mark.parametrize("bottom", [68, 100])  # 30% and 50% of the face box lost
+def test_heavily_blocked_sharp_face_scores_below_mildly_blurred_clean_face(bottom):
+    blurred = cv2.GaussianBlur(textured(), (0, 0), 1)
+    blocked = textured()
+    blocked[20:bottom, 20:180] = 0
+
+    assert metrics(blocked)["sharpness"] > metrics(blurred)["sharpness"]
+    assert combined_score(metrics(blocked)) < combined_score(metrics(blurred))
+
+
+@pytest.mark.parametrize(
+    "corruption, expected", [(0.0, 1), (0.05, 1), (0.225, 0.5), (0.40, 0), (0.9, 0)]
+)
+def test_corruption_gate_is_a_linear_ramp(corruption, expected):
+    face = {"corruption": corruption, "det_score": 0.9, "face_height_px": 100}
+    assert gate_values(face)["corruption_gate"] == pytest.approx(expected)
+
+
+def test_detection_and_size_gates_and_their_product():
+    good = {"corruption": 0.0, "det_score": 0.5, "face_height_px": 24}
+    assert gate_values(good) == {"corruption_gate": 1, "det_gate": 1, "size_gate": 1, "gate": 1}
+    assert gate_values({**good, "det_score": 0.49})["det_gate"] == 0
+    assert gate_values({**good, "face_height_px": 23.9})["size_gate"] == 0
+    assert gate_values({**good, "det_score": 0.1})["gate"] == 0
+
+    result = metrics(textured())
+    result["corruption"] = 0.225
+    weighted = sum(
+        w * (1 - result[n] if n in ("corruption", "blockiness") else result[n])
+        for n, w in DEFAULT_WEIGHTS.items()
+    )
+    assert combined_score(result) == pytest.approx(0.5 * weighted)

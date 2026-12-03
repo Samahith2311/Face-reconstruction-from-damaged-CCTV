@@ -11,7 +11,14 @@ import numpy as np
 from scipy.stats import spearmanr
 
 from forensiface.detect.track import IoUTracker, iou
-from forensiface.select.quality import CONSTANTS, DEFAULT_WEIGHTS, crop_box, laplacian_variance
+from forensiface.select.quality import (
+    CONSTANTS,
+    CORRUPTION_GATE_START,
+    DEFAULT_GATES,
+    DEFAULT_WEIGHTS,
+    crop_box,
+    laplacian_variance,
+)
 from forensiface.select.selector import (
     FACE_FIELDS,
     ROW_FIELDS,
@@ -146,6 +153,8 @@ def run_selection(
     track_mode: str = "longest",
     clean_dir: Path | str | None = None,
     weights: dict = DEFAULT_WEIGHTS,
+    gates: dict = DEFAULT_GATES,
+    config_file: Path | str | None = None,
 ) -> dict:
     """Select the best frames of ``video`` and write everything to a new ``out_dir``.
 
@@ -164,7 +173,7 @@ def run_selection(
     clean_files = sorted(Path(clean_dir).glob("*.png")) if clean_dir else []
 
     tracker = IoUTracker()
-    per_frame, faces = detect_faces(read_frames(video), detector, weights, tracker)
+    per_frame, faces = detect_faces(read_frames(video), detector, weights, tracker, gates)
     if not per_frame:
         raise ValueError(f"video has no frames: {video}")
     if metadata:
@@ -186,6 +195,8 @@ def run_selection(
     custody.add(video, "input")
     if metadata:
         custody.add(video.parent / "metadata.json", "input")
+    if config_file:
+        custody.add(config_file, "input")
     info = detector.info()
     if info.get("model_path"):
         custody.add(info["model_path"], "model")
@@ -215,11 +226,13 @@ def run_selection(
             save_png(path, crop)
             written(path)
         label = f"frame {index} (src {row['source_index']}) {row['score']:.3f}"
+        label += " GATED" if row["gate"] == 0 else ""
         tiles.append((label, crop))
     if tiles:
         save_png(out_dir / "contact_sheet.png", _contact_sheet(tiles))
         written(out_dir / "contact_sheet.png")
 
+    survivors = sum(f["gate"] > 0 for f in faces if f["track_id"] == track)
     result = {
         "video": str(video),
         "video_sha256": sha256_file(video),
@@ -231,6 +244,8 @@ def run_selection(
             "min_gap": min_gap,
             "track_mode": track_mode,
             "weights": weights,
+            "gates": {**gates, "corruption_gate_start": CORRUPTION_GATE_START},
+            "config_file": str(config_file) if config_file else None,
             "metric_constants": CONSTANTS,
             "tracker": {"iou_threshold": tracker.iou_threshold, "max_gap": tracker.max_gap},
         },
@@ -240,8 +255,14 @@ def run_selection(
         "frames_total": len(rows),
         "frames_with_face": sum(row["has_face"] == "yes" for row in rows),
         "no_face_reasons": dict(Counter(row["reason"] for row in rows if row["has_face"] == "no")),
+        "gating": {
+            "survivors": survivors,
+            "fewer_than_k_survived": survivors < k,
+            "gated_frames_selected": [r["source_index"] for r in selected if r["gate"] == 0],
+        },
         "selected": [
-            {"index": r["index"], "source_index": r["source_index"], "score": r["score"]}
+            {"index": r["index"], "source_index": r["source_index"], "score": r["score"],
+             "gated": r["gate"] == 0}
             for r in selected
         ],
     }
@@ -251,7 +272,7 @@ def run_selection(
     if clean_dir:
         for path in clean_files:
             custody.add(path, "input")
-        _, clean_faces = detect_faces(map(read_png, clean_files), detector, weights)
+        _, clean_faces = detect_faces(map(read_png, clean_files), detector, weights, gates=gates)
         scores = evaluate(video, clean_files, faces, clean_faces,
                           main_track(clean_faces, track_mode))
         scores["dropped_frames_excluded"] = len(dropped)

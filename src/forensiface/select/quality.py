@@ -4,8 +4,12 @@ All metrics are in [0, 1]. For ``corruption`` and ``blockiness`` higher means wo
 higher means better. These are hand-set heuristics, not calibrated measurements.
 """
 
+import json
+from pathlib import Path
+
 import cv2
 import numpy as np
+import yaml
 
 from forensiface.utils.align import ARCFACE_112
 
@@ -19,6 +23,11 @@ DEFAULT_WEIGHTS = {
     "blockiness": 0.05,
 }
 HIGHER_IS_WORSE = ("corruption", "blockiness")
+# A gate of 0 removes a face from selection. The corruption gate falls from 1 to 0 between
+# CORRUPTION_GATE_START and max_corruption.
+DEFAULT_GATES = {"min_det_score": 0.5, "min_face_px": 24, "max_corruption": 0.40}
+CORRUPTION_GATE_START = 0.05
+GATE_NAMES = ("corruption_gate", "det_gate", "size_gate", "gate")
 # Unmapped values behind the metrics, kept for analysis. Not part of the score.
 RAW_NAMES = (
     "sharpness_laplacian_var", "face_height_px", "yaw_deg", "pitch_deg", "roll_deg",
@@ -182,7 +191,7 @@ def quality_metrics(frame: np.ndarray, bbox, score: float, landmarks) -> dict:
     return result
 
 
-def combined_score(metrics: dict, weights: dict = DEFAULT_WEIGHTS) -> float:
+def weighted_sum(metrics: dict, weights: dict = DEFAULT_WEIGHTS) -> float:
     """Weighted sum of the metrics, with the higher-is-worse ones inverted."""
     unknown = set(weights) - set(DEFAULT_WEIGHTS)
     if unknown:
@@ -191,3 +200,65 @@ def combined_score(metrics: dict, weights: dict = DEFAULT_WEIGHTS) -> float:
         weight * (1 - metrics[name] if name in HIGHER_IS_WORSE else metrics[name])
         for name, weight in weights.items()
     ))
+
+
+def gate_values(metrics: dict, gates: dict = DEFAULT_GATES) -> dict:
+    """The three gates and their product, each in [0, 1]."""
+    limit = gates["max_corruption"]
+    corruption = (limit - metrics["corruption"]) / (limit - CORRUPTION_GATE_START)
+    values = {
+        "corruption_gate": float(np.clip(corruption, 0, 1)),
+        "det_gate": float(metrics["det_score"] >= gates["min_det_score"]),
+        "size_gate": float(metrics["face_height_px"] >= gates["min_face_px"]),
+    }
+    values["gate"] = values["corruption_gate"] * values["det_gate"] * values["size_gate"]
+    return values
+
+
+def combined_score(
+    metrics: dict, weights: dict = DEFAULT_WEIGHTS, gates: dict = DEFAULT_GATES
+) -> float:
+    """Quality: the weighted sum multiplied by the gate."""
+    return weighted_sum(metrics, weights) * gate_values(metrics, gates)["gate"]
+
+
+def load_settings(config=None, weights_text: str | None = None, **thresholds) -> tuple[dict, dict]:
+    """(weights, gates): defaults, then the YAML or JSON ``config`` file, then command-line values.
+
+    ``weights_text`` is "name=value,name=value". Thresholds given as None are ignored.
+    Raises ValueError for unknown names and out-of-range values.
+    """
+    from_file = {}
+    if config:
+        text = Path(config).read_text(encoding="utf-8")
+        try:
+            is_json = Path(config).suffix.lower() == ".json"
+            from_file = (json.loads(text) if is_json else yaml.safe_load(text)) or {}
+        except yaml.YAMLError as error:
+            raise ValueError(f"{config}: {error}") from error
+    if not isinstance(from_file, dict) or not isinstance(from_file.get("weights", {}), dict):
+        raise ValueError(f"{config}: expected a mapping, with weights as a nested mapping")
+
+    cli_weights = {}
+    for item in weights_text.split(",") if weights_text else []:
+        name, separator, value = item.partition("=")
+        if not separator:
+            raise ValueError(f"weights must look like name=value, got {item!r}")
+        cli_weights[name.strip()] = float(value)
+
+    weights = {**DEFAULT_WEIGHTS, **from_file.pop("weights", {}), **cli_weights}
+    given = {name: value for name, value in thresholds.items() if value is not None}
+    gates = {**DEFAULT_GATES, **from_file, **given}
+    for values, allowed in ((weights, DEFAULT_WEIGHTS), (gates, DEFAULT_GATES)):
+        unknown = set(values) - set(allowed)
+        if unknown:
+            raise ValueError(f"unknown setting(s): {sorted(map(str, unknown))}")
+        for name, value in values.items():
+            number = isinstance(value, (int, float)) and not isinstance(value, bool)
+            if not (number and np.isfinite(value) and value >= 0):
+                raise ValueError(f"{name} must be a number >= 0, got {value!r}")
+    if gates["min_det_score"] > 1:
+        raise ValueError("min_det_score must be at most 1")
+    if not CORRUPTION_GATE_START < gates["max_corruption"] <= 1:
+        raise ValueError(f"max_corruption must be above {CORRUPTION_GATE_START} and at most 1")
+    return weights, gates

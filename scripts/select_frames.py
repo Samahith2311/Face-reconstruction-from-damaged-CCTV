@@ -26,15 +26,27 @@ def main() -> None:
                         help="minimum distance between selected frames, in source frames")
     parser.add_argument("--track", choices=TRACK_MODES, default="longest",
                         help="which face track to select from")
+    parser.add_argument("--config", help="YAML or JSON file with weights and gate thresholds")
+    parser.add_argument("--weights", help="e.g. sharpness=0.3,frontalness=0.2 (others unchanged)")
+    parser.add_argument("--min-det-score", type=float, help="gate: detector score (default 0.5)")
+    parser.add_argument("--min-face-px", type=float, help="gate: face height (default 24)")
+    parser.add_argument("--max-corruption", type=float,
+                        help="corrupted face fraction where the gate reaches 0 (default 0.40)")
     args = parser.parse_args()
 
     # imported late so --help stays quick
     from forensiface.detect.detector import FaceDetector
     from forensiface.select.pipeline import run_selection
+    from forensiface.select.quality import load_settings
 
     try:
+        weights, gates = load_settings(
+            args.config, args.weights, min_det_score=args.min_det_score,
+            min_face_px=args.min_face_px, max_corruption=args.max_corruption,
+        )
         result = run_selection(args.video, args.out, FaceDetector(), args.k, args.min_gap,
-                               args.track, args.clean_dir)
+                               args.track, args.clean_dir, weights=weights, gates=gates,
+                               config_file=args.config)
     except FileExistsError as error:
         sys.exit(f"error: {error.filename} already exists; delete it or pick another --out")
     except (ValueError, OSError) as error:
@@ -44,6 +56,9 @@ def main() -> None:
           f"tracks {len(result['tracks'])}")
     print(f"no face: {result['no_face_reasons'] or 'none'}")
     print(f"selected source frames: {[s['source_index'] for s in result['selected']]}")
+    if result["gating"]["fewer_than_k_survived"]:
+        print(f"note: only {result['gating']['survivors']} frames passed the gates; gated frames "
+              f"selected: {result['gating']['gated_frames_selected'] or 'none'}")
     if len(result["selected"]) < args.k:
         print(f"note: only {len(result['selected'])} of {args.k} frames could be selected")
     for name, value in result.get("eval", {}).items():
