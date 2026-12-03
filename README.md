@@ -114,14 +114,31 @@ python scripts/select_frames.py --video data/damaged/<run>/damaged.mp4 `
 | `--min-gap` | 3 | two selected frames are at least this many source frames apart |
 | `--track` | `longest` | follow the `longest` track, or the one with the highest total `quality` |
 | `--clean-dir` | none | aligned clean PNGs; also writes `eval.json` |
+| `--weights` | see below | `sharpness=0.3,frontalness=0.2,...`; metrics not named keep their value |
+| `--min-det-score` | 0.5 | detection gate threshold |
+| `--min-face-px` | 24 | size gate threshold, face box height in pixels |
+| `--max-corruption` | 0.40 | corrupted face fraction where the corruption gate reaches 0 (above 0.05) |
+| `--config` | none | YAML or JSON file with the same settings |
+
+Command-line values override the config file, which overrides the defaults. Weights are not
+renormalised, so a changed set need not sum to 1. Config file:
+
+```yaml
+weights:
+  sharpness: 0.3
+  frontalness: 0.2
+min_det_score: 0.5
+min_face_px: 24
+max_corruption: 0.4
+```
 
 `--out` must not exist yet. `outputs/` is git-ignored because it holds face crops.
 
 | Output | Content |
 |---|---|
-| `frame_scores.csv` | one row per source frame: face, track, box, every metric, score, decision, reason |
+| `frame_scores.csv` | one row per source frame: face, track, box, every metric, `weighted_sum`, each gate, score, decision, reason |
 | `faces.csv` | one row per detected face, including faces outside the main track |
-| `selection.json` | selected frames, config, weights, metric constants, detector, provider, versions |
+| `selection.json` | selected frames, config, weights, gate thresholds, gating summary, metric constants, detector, provider, versions |
 | `crops/` | aligned 112x112 (ArcFace template) and 512x512 (FFHQ template) crops, selected only |
 | `contact_sheet.png` | selected 512 crops labelled with frame index, source index and score |
 | `eval.json` | ground-truth comparison, see below |
@@ -131,8 +148,8 @@ python scripts/select_frames.py --video data/damaged/<run>/damaged.mp4 `
 number in the original footage. They differ when frames were dropped. Dropped frames are known
 only if the simulator's `metadata.json` sits next to the video.
 
-Every row has a `decision`: `selected`, `too_close_to_selected_source_frame_N`,
-`ranked_below_top_k`, `not_main_track`, or `no_face`. A `no_face` row has a `reason`:
+Every row has a `decision`: `selected`, `selected_despite_gate`, `gated_out`,
+`too_close_to_selected_source_frame_N`, `ranked_below_top_k`, `not_main_track`, or `no_face`. A `no_face` row has a `reason`:
 `frame_dropped`, `black_frame`, `no_detection` or `detector_failed: ...`.
 
 The custody log records what was written. It is not signed or tamper-proof.
@@ -152,14 +169,30 @@ so on) are stored beside them. These are hand-set heuristics, not validated meas
 | `corruption` | 0.10 | **higher is worse**: fraction of the crop in flat black/gray blocks or long dark lines |
 | `blockiness` | 0.05 | **higher is worse**: pixel steps on the 8x8 JPEG grid relative to steps inside blocks |
 
-Score = sum of weight x metric, using `1 - value` for `corruption` and `blockiness`. Weights are
-`DEFAULT_WEIGHTS` in `src/forensiface/select/quality.py`; pass other `weights` to
-`run_selection` for ablation.
+`weighted_sum` = sum of weight x metric, using `1 - value` for `corruption` and `blockiness`.
+`score` = `weighted_sum` x `gate`, where `gate` is the product of:
+
+| Gate column | Value |
+|---|---|
+| `corruption_gate` | 1 up to 5% corrupted face area, falling linearly to 0 at `max_corruption` (40%) |
+| `det_gate` | 0 if `det_score` is below `min_det_score`, else 1 |
+| `size_gate` | 0 if the face box height is below `min_face_px`, else 1 |
+
+A face with `gate` 0 is gated out. It is selected only if fewer than K faces of the main track
+survive; gated faces then fill the remaining places, ranked by `weighted_sum`, and
+`selection.json` records this under `gating`. If at least K survive but `--min-gap` leaves fewer
+than K picks, no gated face is added.
+
+The detector itself only returns faces scoring 0.5 or more, so `det_gate` removes nothing unless
+`min_det_score` is above 0.5.
+
+Weights and gate defaults are in `src/forensiface/select/quality.py`.
 
 Known weaknesses:
 
-- `corruption` has a small weight: a block over 13% of a face costs only about 0.013.
 - The crack heuristic can fire on eyebrows or glasses, and the block heuristic on flat black hair.
+  Through `corruption_gate`, such false positives can now remove a good frame.
+- Gate thresholds are hand-set and have not been tuned on real footage.
 - Sensor noise and cracks that go undetected can still affect `sharpness`.
 
 ### Tracking
