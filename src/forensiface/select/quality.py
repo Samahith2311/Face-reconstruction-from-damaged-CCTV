@@ -46,6 +46,10 @@ DEFAULT_GATES = {
     # detections this confident count as evidence for which identity to follow; the 2nd
     # percentile of clean-footage scores (calibrate_checks.py)
     "min_evidence_det_score": 0.57,
+    # abstain unless this many frames of the identity pass every check, are that confident and
+    # score at least min_evidence_score; set by judgement, not calibrated
+    "min_evidence_score": 0.3,
+    "min_reliable_frames": 3,
 }
 CORRUPTION_GATE_START = 0.05
 GATE_NAMES = ("corruption_gate", "det_gate", "size_gate", "gate")
@@ -366,7 +370,8 @@ def load_settings(config=None, weights_text: str | None = None, **thresholds) ->
         raise ValueError("min_eye_ratio must be below max_eye_ratio")
     if gates["max_size_change"] < 1:
         raise ValueError("max_size_change must be at least 1")
-    for name in ("min_track_cosine", "merge_cosine", "min_evidence_det_score"):
+    for name in ("min_track_cosine", "merge_cosine", "min_evidence_det_score",
+                 "min_evidence_score"):
         if gates[name] > 1:
             raise ValueError(f"{name} must be at most 1")
     return weights, gates

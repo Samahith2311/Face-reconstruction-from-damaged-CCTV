@@ -115,6 +115,8 @@ python scripts/select_frames.py --video data/damaged/<run>/damaged.mp4 `
 | `--min-gap` | 3 | two selected frames are at least this many source frames apart |
 | `--track` | `evidence` | identity to follow: `evidence` (most total quality from confident detections), `longest`, or `quality` (all detections) |
 | `--min-evidence-det-score` | 0.57 | detector score from which a face counts as evidence |
+| `--min-evidence-score` | 0.3 | quality score a frame also needs to count as reliable |
+| `--min-reliable-frames` | 3 | abstain with fewer reliable frames than this |
 | `--clean-dir` | none | aligned clean PNGs; also writes `eval.json` |
 | `--weights` | see below | `sharpness=0.3,frontalness=0.2,...`; metrics not named keep their value |
 | `--min-det-score` | 0.5 | detection gate threshold |
@@ -161,11 +163,20 @@ only if the simulator's `metadata.json` sits next to the video.
 
 Every row has a `decision`: `selected`, `selected_despite_gate`, `gated_out`,
 `too_close_to_selected_source_frame_N`, `ranked_below_top_k`, `not_main_track`,
-`rejected_false_face`, or `no_face`. A `rejected_false_face` row's `reason` names the failed
+`rejected_false_face`, `insufficient_evidence`, or `no_face`. A `rejected_false_face` row's `reason` names the failed
 checks. A `no_face` row has a `reason`:
 `frame_dropped`, `black_frame`, `no_detection` or `detector_failed: ...`.
 
 The custody log records what was written. It is not signed or tamper-proof.
+
+### Abstention
+
+A frame is reliable when the chosen identity's face passes all three checks, has a detector score
+of at least `min_evidence_det_score` and a quality score of at least `min_evidence_score`. With
+fewer than `min_reliable_frames` such frames nothing is selected: `selection.json` and the contact
+sheet say `insufficient evidence: no reliable face`. The two quality limits are judgement calls.
+A false detection that is stable, confident and high-scoring still passes. When there are enough
+reliable frames, the other selected places can still be filled by frames below these floors.
 
 ### Quality metrics
 

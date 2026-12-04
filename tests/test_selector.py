@@ -168,9 +168,28 @@ def test_no_face_anywhere_still_writes_a_record(damaged_run, tmp_path):
                            clean_dir=damaged_run / "clean")
 
     assert result["main_track"] is None and result["selected"] == []
+    assert result["verdict"] == "insufficient evidence: no reliable face"
     assert result["eval"]["recall_all_clean_faces"] is None
     assert (out / "frame_scores.csv").is_file()
-    assert not (out / "contact_sheet.png").exists()
+    assert (out / "contact_sheet.png").is_file()
+    assert not list((out / "crops").iterdir())
+
+
+@pytest.mark.parametrize("confident, abstains", [(2, True), (3, False)])
+def test_abstains_without_enough_reliable_frames(damaged_run, tmp_path, confident, abstains):
+    script = [[face()]] * confident + [[face(score=0.52)]] * 100  # weak ones do not count
+    out = tmp_path / "out"
+    result = run_selection(damaged_run / "damaged.mp4", out, FakeDetector(script),
+                           clean_dir=damaged_run / "clean")
+
+    rows = list(csv.DictReader((out / "frame_scores.csv").open(encoding="utf-8")))
+    saved = json.loads((out / "selection.json").read_text(encoding="utf-8"))
+    assert saved["abstained"] is abstains and result["eval"]["abstained"] == int(abstains)
+    assert saved["reliable_frames"] == confident
+    assert bool(saved["selected"]) is not abstains
+    assert bool(list((out / "crops").iterdir())) is not abstains
+    assert any(r["decision"] == "insufficient_evidence" for r in rows) is abstains
+    assert (out / "contact_sheet.png").is_file()
 
 
 REAL_VIDEO = PROJECT_ROOT / "data" / "raw" / "me_walk.mp4"
@@ -251,7 +270,9 @@ def test_gated_frames_fill_in_only_when_fewer_than_k_survive():
 
 def test_selection_json_records_gating_and_settings(damaged_run, tmp_path):
     out = tmp_path / "out"
-    gates = {"min_det_score": 0.95, "min_face_px": 24, "max_corruption": 0.4}
+    # every face is gated, so abstention must be off to see the filler picks
+    gates = {"min_det_score": 0.95, "min_face_px": 24, "max_corruption": 0.4,
+             "min_reliable_frames": 0}
     config_file = tmp_path / "gates.yaml"
     config_file.write_text("min_det_score: 0.95\n", encoding="utf-8")
     result = run_selection(damaged_run / "damaged.mp4", out, FakeDetector(), k=3,

@@ -26,6 +26,8 @@ def main() -> None:
                         help="minimum distance between selected frames, in source frames")
     parser.add_argument("--track", choices=TRACK_MODES, default="evidence",
                         help="how to choose the identity to select from")
+    parser.add_argument("--min-reliable-frames", type=int,
+                        help="abstain below this many reliable frames (default 3)")
     parser.add_argument("--config", help="YAML or JSON file with weights and gate thresholds")
     parser.add_argument("--weights", help="e.g. sharpness=0.3,frontalness=0.2 (others unchanged)")
     parser.add_argument("--min-det-score", type=float, help="gate: detector score (default 0.5)")
@@ -41,6 +43,7 @@ def main() -> None:
         ("min-track-cosine", "identity check: cosine to the track's median embedding (0.25)"),
         ("merge-cosine", "merge tracks whose median embeddings are this similar (0.35)"),
         ("min-evidence-det-score", "detector score that counts as identity evidence (0.57)"),
+        ("min-evidence-score", "quality score a frame needs to count as reliable (0.3)"),
     ):
         parser.add_argument(f"--{name}", type=float, help=text)
     args = parser.parse_args()
@@ -59,6 +62,8 @@ def main() -> None:
             max_centre_jump=args.max_centre_jump, max_size_change=args.max_size_change,
             min_track_cosine=args.min_track_cosine, merge_cosine=args.merge_cosine,
             min_evidence_det_score=args.min_evidence_det_score,
+            min_evidence_score=args.min_evidence_score,
+            min_reliable_frames=args.min_reliable_frames,
         )
         result = run_selection(args.video, args.out, FaceDetector(), args.k, args.min_gap,
                                args.track, args.clean_dir, weights=weights, gates=gates,
@@ -71,6 +76,8 @@ def main() -> None:
     print(f"frames {result['frames_total']}, with face {result['frames_with_face']}, "
           f"tracks {len(result['tracks'])}")
     print(f"no face: {result['no_face_reasons'] or 'none'}")
+    if result["abstained"]:
+        print(f"{result['verdict']} ({result['reliable_frames']} reliable frames)")
     print(f"selected source frames: {[s['source_index'] for s in result['selected']]}")
     if result["gating"]["fewer_than_k_survived"]:
         print(f"note: only {result['gating']['survivors']} frames passed the gates; gated frames "

@@ -37,7 +37,7 @@ QUANTITIES = (
     "precision_selected", "selected_count", "precision_all_detections",
     "precision_accepted_detections", "detections", "rejected_false_faces",
     "rejected_but_matching_clean_box", "mean_iou", "mean_identity_similarity", "mean_ssim",
-    "mean_face_psnr_db", "correlation_n",
+    "mean_face_psnr_db", "correlation_n", "abstained",
 )
 # chart panels: title, quantity, lowest value of the axis (the highest is 1)
 PANELS = (

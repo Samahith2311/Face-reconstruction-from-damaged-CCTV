@@ -58,7 +58,8 @@ def test_command_line_reaches_run_selection(tmp_path, monkeypatch):
     def fake_run(*args, **kwargs):
         seen.update(kwargs)
         return {"frames_total": 0, "frames_with_face": 0, "tracks": {}, "no_face_reasons": {},
-                "selected": [], "gating": {"fewer_than_k_survived": False}}
+                "selected": [], "gating": {"fewer_than_k_survived": False},
+                "abstained": False}
 
     monkeypatch.setattr("forensiface.detect.detector.FaceDetector", lambda: None)
     monkeypatch.setattr("forensiface.select.pipeline.run_selection", fake_run)

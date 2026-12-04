@@ -25,6 +25,7 @@ from forensiface.select.reject import (
 )
 
 TRACK_MODES = ("evidence", "longest", "quality")
+ABSTAIN_MESSAGE = "insufficient evidence: no reliable face"
 BBOX_FIELDS = ("x1", "y1", "x2", "y2")
 FACE_FIELDS = (
     "track_id", "iou_track_id", *BBOX_FIELDS, *DEFAULT_WEIGHTS, *RAW_NAMES, "weighted_sum", *GATE_NAMES, "score",
@@ -122,6 +123,16 @@ def main_track(
     return max(tracks, key=lambda t: (*(tracks[t][name] for name in order), -t), default=None)
 
 
+def reliable_frames(faces: list[dict], track: int | None, gates: dict) -> int:
+    """Frames where the identity's face passes every check and both evidence floors."""
+    return len({
+        f["index"] for f in accepted(faces)
+        if f["track_id"] == track
+        and f["det_score"] >= gates["min_evidence_det_score"]
+        and f["score"] >= gates["min_evidence_score"]
+    })
+
+
 def pick_best(
     candidates: list[tuple[int, float]], k: int, min_gap: int, gated: dict[int, float] | None = None
 ) -> dict[int, str]:
@@ -160,8 +171,12 @@ def build_rows(
     min_gap: int,
     source_indices: list[int],
     dropped: Iterable[int] = (),
+    abstain: bool = False,
 ) -> list[dict]:
-    """One row per source frame. Frame distance is measured in source (real time) indices."""
+    """One row per source frame. Frame distance is measured in source (real time) indices.
+
+    With ``abstain`` nothing is selected, however good a single frame looks.
+    """
     by_frame: dict[int, list[dict]] = {}
     for face in faces:
         by_frame.setdefault(face["index"], []).append(face)
@@ -171,6 +186,8 @@ def build_rows(
         [(source, f["score"]) for source, f in on_track], k, min_gap,
         {source: f["weighted_sum"] for source, f in on_track if f["gate"] == 0},
     )
+    if abstain:
+        decisions = dict.fromkeys(decisions, "insufficient_evidence")
 
     rows = []
     for record in per_frame:

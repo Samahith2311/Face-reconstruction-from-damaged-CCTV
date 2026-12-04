@@ -24,6 +24,7 @@ from forensiface.select.quality import (
 )
 from forensiface.select.reject import unit
 from forensiface.select.selector import (
+    ABSTAIN_MESSAGE,
     FACE_FIELDS,
     ROW_FIELDS,
     TRACK_MODES,
@@ -31,6 +32,7 @@ from forensiface.select.selector import (
     build_rows,
     detect_faces,
     main_track,
+    reliable_frames,
     summarise_tracks,
 )
 from forensiface.utils.align import align_face
@@ -241,6 +243,15 @@ def _contact_sheet(tiles: list[tuple[str, np.ndarray]], columns: int = 4) -> np.
     return sheet
 
 
+def _abstention_sheet(detail: str) -> np.ndarray:
+    """A contact sheet that shows no face, only why."""
+    sheet = np.zeros((160, 1024, 3), np.uint8)
+    for text, y, scale in ((ABSTAIN_MESSAGE.upper(), 70, 1.0), (detail, 120, 0.7)):
+        cv2.putText(sheet, text, (30, y), cv2.FONT_HERSHEY_SIMPLEX, scale, (255, 255, 255), 2,
+                    cv2.LINE_AA)
+    return sheet
+
+
 def _versions() -> dict:
     versions = {}
     for name in _PACKAGES:
@@ -304,7 +315,9 @@ def run_selection(
 
     settings = {**DEFAULT_GATES, **gates}
     track = main_track(faces, track_mode, settings["min_evidence_det_score"])
-    rows = build_rows(per_frame, faces, track, k, min_gap, source_indices, dropped)
+    reliable = reliable_frames(faces, track, settings)
+    abstained = reliable < settings["min_reliable_frames"]
+    rows = build_rows(per_frame, faces, track, k, min_gap, source_indices, dropped, abstained)
     selected = [row for row in rows if row["selected"] == "yes"]
 
     out_dir.mkdir(parents=True)
@@ -346,7 +359,11 @@ def run_selection(
         label = f"frame {index} (src {row['source_index']}) {row['score']:.3f}"
         label += " GATED" if row["gate"] == 0 else ""
         tiles.append((label, crop))
-    if tiles:
+    if abstained:
+        detail = f"{reliable} reliable frames, {settings['min_reliable_frames']} needed"
+        save_png(out_dir / "contact_sheet.png", _abstention_sheet(detail))
+        written(out_dir / "contact_sheet.png")
+    elif tiles:
         save_png(out_dir / "contact_sheet.png", _contact_sheet(tiles))
         written(out_dir / "contact_sheet.png")
 
@@ -370,6 +387,9 @@ def run_selection(
         },
         "versions": _versions(),
         "main_track": track,
+        "abstained": abstained,
+        "verdict": ABSTAIN_MESSAGE if abstained else "reliable face found",
+        "reliable_frames": reliable,
         "merged_tracks": {
             t: sorted({f["iou_track_id"] for f in faces if f["track_id"] == t})
             for t in sorted({f["track_id"] for f in faces})
@@ -401,6 +421,7 @@ def run_selection(
             video, clean_stream(), faces, clean_faces, track,
             {(r["index"], r["track_id"]) for r in selected}, source_indices)
         scores["dropped_frames_excluded"] = len(dropped)
+        scores["abstained"] = int(abstained)
         (out_dir / "eval.json").write_text(json.dumps(scores, indent=2), encoding="utf-8")
         written(out_dir / "eval.json")
         _write_csv(out_dir / "matched_faces.csv", MATCHED_FIELDS, matched)
