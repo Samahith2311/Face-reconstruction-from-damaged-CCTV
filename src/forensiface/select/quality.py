@@ -25,7 +25,18 @@ DEFAULT_WEIGHTS = {
 HIGHER_IS_WORSE = ("corruption", "blockiness")
 # A gate of 0 removes a face from selection. The corruption gate falls from 1 to 0 between
 # CORRUPTION_GATE_START and max_corruption.
-DEFAULT_GATES = {"min_det_score": 0.5, "min_face_px": 24, "max_corruption": 0.40}
+# The rest configure the false-face checks in select/reject.py. They were set from face geometry
+# and usual ArcFace similarities, not fitted to any footage.
+DEFAULT_GATES = {
+    "min_det_score": 0.5,
+    "min_face_px": 24,
+    "max_corruption": 0.40,
+    "min_eye_ratio": 0.2,  # eye distance / box width; frontal is about 0.4
+    "max_eye_ratio": 0.7,
+    "max_centre_jump": 0.5,  # face sizes per frame, from the predicted position
+    "max_size_change": 1.5,  # size ratio per frame against the recent median
+    "min_track_cosine": 0.25,
+}
 CORRUPTION_GATE_START = 0.05
 GATE_NAMES = ("corruption_gate", "det_gate", "size_gate", "gate")
 # Unmapped values behind the metrics, kept for analysis. Not part of the score.
@@ -261,4 +272,10 @@ def load_settings(config=None, weights_text: str | None = None, **thresholds) ->
         raise ValueError("min_det_score must be at most 1")
     if not CORRUPTION_GATE_START < gates["max_corruption"] <= 1:
         raise ValueError(f"max_corruption must be above {CORRUPTION_GATE_START} and at most 1")
+    if gates["min_eye_ratio"] >= gates["max_eye_ratio"]:
+        raise ValueError("min_eye_ratio must be below max_eye_ratio")
+    if gates["max_size_change"] < 1:
+        raise ValueError("max_size_change must be at least 1")
+    if gates["min_track_cosine"] > 1:
+        raise ValueError("min_track_cosine must be at most 1")
     return weights, gates

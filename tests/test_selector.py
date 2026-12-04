@@ -125,6 +125,8 @@ def test_run_writes_every_output_with_custody_and_eval(damaged_run, tmp_path):
 
     evaluation = json.loads((out / "eval.json").read_text(encoding="utf-8"))
     assert evaluation["detection_recall"] == 1 and evaluation["mean_iou"] == 1
+    assert evaluation["precision_selected"] == 1 and evaluation["precision_all_detections"] == 1
+    assert evaluation["rejected_false_faces"] == 0
     assert -1 <= evaluation["spearman_score_vs_psnr"] <= 1
 
     with pytest.raises(FileExistsError):

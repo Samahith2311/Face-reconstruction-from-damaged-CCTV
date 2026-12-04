@@ -17,11 +17,13 @@ from forensiface.select.quality import (
     quality_metrics,
     weighted_sum,
 )
+from forensiface.select.reject import CHECK_FIELDS, run_identity_check, run_shape_checks
 
 TRACK_MODES = ("longest", "quality")
 BBOX_FIELDS = ("x1", "y1", "x2", "y2")
 FACE_FIELDS = (
     "track_id", *BBOX_FIELDS, *DEFAULT_WEIGHTS, *RAW_NAMES, "weighted_sum", *GATE_NAMES, "score",
+    *CHECK_FIELDS,
 )
 ROW_FIELDS = (
     "source_index", "index", "has_face", "n_faces", *FACE_FIELDS, "selected", "decision", "reason",
@@ -39,7 +41,7 @@ def detect_faces(
     tracker: IoUTracker | None = None,
     gates: dict = DEFAULT_GATES,
 ) -> tuple[list[dict], list[dict]]:
-    """Detect, track and score. Returns (one record per frame, one record per face)."""
+    """Detect, track, score and check. Returns (one record per frame, one record per face)."""
     tracker = tracker or IoUTracker()
     per_frame, faces = [], []
     for index, frame in enumerate(frames):
@@ -69,7 +71,15 @@ def detect_faces(
                 "landmarks": np.asarray(found.landmarks, dtype=float),
                 "embedding": found.embedding,
             })
+    settings = {**DEFAULT_GATES, **gates}
+    run_shape_checks(faces, settings)
+    run_identity_check(faces, settings)
     return per_frame, faces
+
+
+def accepted(faces: list[dict]) -> list[dict]:
+    """Faces that were not rejected as false."""
+    return [f for f in faces if not f.get("rejected_reason")]
 
 
 def summarise_tracks(faces: list[dict]) -> dict[int, dict]:
@@ -85,7 +95,7 @@ def main_track(faces: list[dict], mode: str = "longest") -> int | None:
     """The longest track, or the one with the highest total quality. Ties: the earliest."""
     if mode not in TRACK_MODES:
         raise ValueError(f"track mode must be one of {TRACK_MODES}")
-    tracks = summarise_tracks(faces)
+    tracks = summarise_tracks(accepted(faces))
     order = ("frames", "total_score") if mode == "longest" else ("total_score", "frames")
     return max(tracks, key=lambda t: (*(tracks[t][name] for name in order), -t), default=None)
 
@@ -133,7 +143,8 @@ def build_rows(
     by_frame: dict[int, list[dict]] = {}
     for face in faces:
         by_frame.setdefault(face["index"], []).append(face)
-    on_track = [(source_indices[f["index"]], f) for f in faces if f["track_id"] == track]
+    on_track = [(source_indices[f["index"]], f) for f in accepted(faces)
+                if f["track_id"] == track]
     decisions = pick_best(
         [(source, f["score"]) for source, f in on_track], k, min_gap,
         {source: f["weighted_sum"] for source, f in on_track if f["gate"] == 0},
@@ -147,10 +158,16 @@ def build_rows(
                    has_face="no", selected="no", decision="no_face", reason=record["reason"])
         found = by_frame.get(record["index"])
         if found:
-            # the main-track face if present, otherwise the best other one
-            face = max(found, key=lambda f: (f["track_id"] == track, f["score"]))
+            # the main-track face if present, otherwise the best other one; rejected faces last
+            face = max(found, key=lambda f: (
+                not f["rejected_reason"], f["track_id"] == track, f["score"]))
             row.update({name: face[name] for name in FACE_FIELDS}, has_face="yes")
-            row["decision"] = decisions[source] if face["track_id"] == track else "not_main_track"
+            if face["rejected_reason"]:
+                row.update(decision="rejected_false_face", reason=face["rejected_reason"])
+            elif face["track_id"] == track:
+                row["decision"] = decisions[source]
+            else:
+                row["decision"] = "not_main_track"
             row["selected"] = "yes" if row["decision"].startswith("selected") else "no"
         rows.append(row)
     for source in dropped:

@@ -23,6 +23,7 @@ from forensiface.select.selector import (
     FACE_FIELDS,
     ROW_FIELDS,
     TRACK_MODES,
+    accepted,
     build_rows,
     detect_faces,
     main_track,
@@ -62,14 +63,17 @@ def evaluate(
     damaged_faces: list[dict],
     clean_faces: list[dict],
     clean_track: int | None,
+    selected: set[tuple[int, int]] = frozenset(),
 ) -> dict:
     """Compare damaged-frame detections and scores with the aligned clean frames.
 
-    The reference is the detector's own main track on the clean frames, not hand labels.
+    The reference is the detector's own output on the clean frames, not hand labels: its main
+    track for recall, and any of its boxes for precision. Rejected faces never count as found.
+    ``selected`` holds (frame index, track id) of the selected faces.
     """
     reference = {f["index"]: f for f in clean_faces if f["track_id"] == clean_track}
     found: dict[int, list[dict]] = {}
-    for face in damaged_faces:
+    for face in accepted(damaged_faces):
         found.setdefault(face["index"], []).append(face)
 
     ious, scores, psnrs, ratios = [], [], [], []
@@ -99,8 +103,30 @@ def evaluate(
             return None  # undefined
         return float(spearmanr(scores, values).statistic)
 
+    truth_boxes: dict[int, list] = {}
+    for face in clean_faces:
+        truth_boxes.setdefault(face["index"], []).append(
+            [face[name] for name in ("x1", "y1", "x2", "y2")])
+
+    def real(face: dict) -> bool:
+        box = [face[name] for name in ("x1", "y1", "x2", "y2")]
+        return any(iou(box, t) >= EVAL_IOU_THRESHOLD for t in truth_boxes.get(face["index"], []))
+
+    def precision(faces: list[dict]) -> float | None:
+        return sum(map(real, faces)) / len(faces) if faces else None
+
+    chosen = [f for f in damaged_faces if (f["index"], f["track_id"]) in selected]
+    rejected = [f for f in damaged_faces if f["rejected_reason"]]
     return {
         "iou_threshold": EVAL_IOU_THRESHOLD,
+        "precision_selected": precision(chosen),
+        "selected_count": len(chosen),
+        "precision_all_detections": precision(damaged_faces),
+        "precision_accepted_detections": precision(accepted(damaged_faces)),
+        "detections": len(damaged_faces),
+        "rejected_false_faces": len(rejected),
+        "rejected_but_matching_clean_box": sum(map(real, rejected)),
+        "clean_detections_rejected": sum(bool(f["rejected_reason"]) for f in clean_faces),
         "frames_compared": len(clean_files),
         "clean_face_frames": len(reference),
         "still_detected_frames": len(ious),
@@ -233,7 +259,8 @@ def run_selection(
         save_png(out_dir / "contact_sheet.png", _contact_sheet(tiles))
         written(out_dir / "contact_sheet.png")
 
-    survivors = sum(f["gate"] > 0 for f in faces if f["track_id"] == track)
+    survivors = sum(f["gate"] > 0 for f in accepted(faces) if f["track_id"] == track)
+    rejected = [f["rejected_reason"] for f in faces if f["rejected_reason"]]
     result = {
         "video": str(video),
         "video_sha256": sha256_file(video),
@@ -253,6 +280,7 @@ def run_selection(
         "versions": _versions(),
         "main_track": track,
         "tracks": summarise_tracks(faces),
+        "rejected_false_faces": {"total": len(rejected), "by_reason": dict(Counter(rejected))},
         "frames_total": len(rows),
         "frames_with_face": sum(row["has_face"] == "yes" for row in rows),
         "no_face_reasons": dict(Counter(row["reason"] for row in rows if row["has_face"] == "no")),
@@ -275,7 +303,8 @@ def run_selection(
             custody.add(path, "input")
         _, clean_faces = detect_faces(map(read_png, clean_files), detector, weights, gates=gates)
         scores = evaluate(video, clean_files, faces, clean_faces,
-                          main_track(clean_faces, track_mode))
+                          main_track(clean_faces, track_mode),
+                          {(r["index"], r["track_id"]) for r in selected})
         scores["dropped_frames_excluded"] = len(dropped)
         (out_dir / "eval.json").write_text(json.dumps(scores, indent=2), encoding="utf-8")
         written(out_dir / "eval.json")

@@ -23,7 +23,7 @@ def test_config_file_overrides_defaults_and_cli_overrides_file(tmp_path, name):
                                    min_det_score=None, max_corruption=None)
 
     assert weights == {**DEFAULT_WEIGHTS, "sharpness": 0.3, "frontalness": 0.4, "exposure": 0.0}
-    assert gates == {"min_det_score": 0.7, "min_face_px": 64, "max_corruption": 0.4}
+    assert gates == {**DEFAULT_GATES, "min_det_score": 0.7, "min_face_px": 64}
 
 
 @pytest.mark.parametrize("weights", ["sharpnes=1", "sharpness", "sharpness=x", "sharpness=-1",
@@ -34,7 +34,8 @@ def test_bad_weights_are_rejected(weights):
 
 
 @pytest.mark.parametrize("override", [{"max_corruption": 0.05}, {"max_corruption": 1.5},
-                                      {"min_det_score": 2}, {"min_face_px": -1}])
+                                      {"min_det_score": 2}, {"min_face_px": -1},
+                                      {"min_eye_ratio": 0.8}, {"max_size_change": 0.5}])
 def test_bad_thresholds_are_rejected(override):
     with pytest.raises(ValueError):
         load_settings(**override)
@@ -64,10 +65,11 @@ def test_command_line_reaches_run_selection(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", [
         "select_frames.py", "--video", "v.mp4", "--out", "o", "--config", str(config),
         "--weights", "sharpness=0.3,frontalness=0.2", "--max-corruption", "0.25",
-        "--min-det-score", "0.6",
+        "--min-det-score", "0.6", "--min-track-cosine", "0.4",
     ])
     runpy.run_path(str(PROJECT_ROOT / "scripts" / "select_frames.py"), run_name="__main__")
 
     assert seen["weights"] == {**DEFAULT_WEIGHTS, "sharpness": 0.3, "frontalness": 0.2}
-    assert seen["gates"] == {"min_det_score": 0.6, "min_face_px": 40, "max_corruption": 0.25}
+    assert seen["gates"] == {**DEFAULT_GATES, "min_det_score": 0.6, "min_face_px": 40,
+                             "max_corruption": 0.25, "min_track_cosine": 0.4}
     assert seen["config_file"] == str(config)

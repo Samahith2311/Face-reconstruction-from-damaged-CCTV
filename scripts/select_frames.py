@@ -32,6 +32,14 @@ def main() -> None:
     parser.add_argument("--min-face-px", type=float, help="gate: face height (default 24)")
     parser.add_argument("--max-corruption", type=float,
                         help="corrupted face fraction where the gate reaches 0 (default 0.40)")
+    for name, text in (
+        ("min-eye-ratio", "landmark check: eye distance / box width, lower limit (0.2)"),
+        ("max-eye-ratio", "landmark check: upper limit (0.7)"),
+        ("max-centre-jump", "motion check: face sizes per frame (0.5)"),
+        ("max-size-change", "motion check: size ratio per frame (1.5)"),
+        ("min-track-cosine", "identity check: cosine to the track's median embedding (0.25)"),
+    ):
+        parser.add_argument(f"--{name}", type=float, help=text)
     args = parser.parse_args()
 
     # imported late so --help stays quick
@@ -43,6 +51,9 @@ def main() -> None:
         weights, gates = load_settings(
             args.config, args.weights, min_det_score=args.min_det_score,
             min_face_px=args.min_face_px, max_corruption=args.max_corruption,
+            min_eye_ratio=args.min_eye_ratio, max_eye_ratio=args.max_eye_ratio,
+            max_centre_jump=args.max_centre_jump, max_size_change=args.max_size_change,
+            min_track_cosine=args.min_track_cosine,
         )
         result = run_selection(args.video, args.out, FaceDetector(), args.k, args.min_gap,
                                args.track, args.clean_dir, weights=weights, gates=gates,
