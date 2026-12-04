@@ -67,6 +67,7 @@ def detect_faces(
                 **gated,
                 "score": total * gated["gate"],
                 "landmarks": np.asarray(found.landmarks, dtype=float),
+                "embedding": found.embedding,
             })
     return per_frame, faces
 

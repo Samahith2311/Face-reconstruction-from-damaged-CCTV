@@ -3,6 +3,7 @@ import json
 
 import numpy as np
 import pytest
+from fakes import fake_embedding
 
 from forensiface.damage.simulator import CCTVDamageSimulator, damage_video
 from forensiface.detect.detector import PROJECT_ROOT, Detection
@@ -13,8 +14,9 @@ from forensiface.utils.custody import sha256_file
 from forensiface.utils.io import write_synthetic_video
 
 
-def face(x=40, score=0.9):
-    return Detection(np.array([x, 40, x + 80, 120.0]), score, ARCFACE_112 * 0.7 + [x, 40])
+def face(x=40, score=0.9, identity=0):
+    return Detection(np.array([x, 40, x + 80, 120.0]), score, ARCFACE_112 * 0.7 + [x, 40],
+                     fake_embedding(identity))
 
 
 class FakeDetector:
@@ -161,6 +163,25 @@ def test_real_detector_end_to_end(tmp_path):
     assert result["frames_with_face"] > 0
     assert result["selected"]
     assert (tmp_path / "out" / "contact_sheet.png").is_file()
+
+
+def test_embeddings_travel_with_each_face():
+    _, faces = detect_faces([image()], FakeDetector([[face(identity=3)]]))
+
+    np.testing.assert_array_equal(faces[0]["embedding"], fake_embedding(3))
+
+
+@pytest.mark.skipif(not (PROJECT_ROOT / "models" / "buffalo_l" / "w600k_r50.onnx").is_file(),
+                    reason="needs the buffalo_l model")
+def test_real_detector_embeds_every_detection():
+    from skimage import data
+
+    from forensiface.detect.detector import FaceDetector
+
+    found = FaceDetector().detect(data.astronaut()[:, :, ::-1].copy())
+
+    assert found
+    assert all(f.embedding.shape == (512,) and np.linalg.norm(f.embedding) > 1 for f in found)
 
 
 def test_gates_remove_the_right_frames():

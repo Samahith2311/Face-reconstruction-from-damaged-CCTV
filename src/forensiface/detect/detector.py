@@ -1,4 +1,4 @@
-"""Face detection behind a small interface.
+"""Face detection and ArcFace embedding behind a small interface.
 
 A detector is anything with ``detect(frame) -> list[Detection]`` and ``info() -> dict``.
 InsightFace's public models are licensed for non-commercial research use only.
@@ -20,11 +20,11 @@ class Detection:
     bbox: np.ndarray  # x1, y1, x2, y2 in pixels
     score: float
     landmarks: np.ndarray  # (5, 2): image-left eye, image-right eye, nose, mouth left, mouth right
-    embedding: np.ndarray | None = None  # not computed yet; reserved for identity checks
+    embedding: np.ndarray | None = None  # raw (unnormalised) ArcFace vector, 512 values
 
 
 class FaceDetector:
-    """InsightFace SCRFD detector. Tries CUDA, falls back to CPU."""
+    """InsightFace SCRFD detector plus w600k_r50 ArcFace recognition. CUDA, else CPU."""
 
     def __init__(self, det_thresh: float = 0.5, use_gpu: bool = True, root: Path = PROJECT_ROOT):
         self.det_thresh = det_thresh
@@ -45,20 +45,24 @@ class FaceDetector:
 
         # models land in <root>/models/buffalo_l, which is git-ignored
         self._app = FaceAnalysis(
-            name=MODEL_PACK, root=str(root), allowed_modules=["detection"], providers=providers
+            name=MODEL_PACK, root=str(root), allowed_modules=["detection", "recognition"],
+            providers=providers,
         )
         self._app.prepare(ctx_id=0, det_thresh=self.det_thresh)
         self._app.get(np.zeros((640, 640, 3), np.uint8))  # fail now, not on the first real frame
         # ORT can drop to CPU silently, so report what the session really uses
         self.provider = self._app.det_model.session.get_providers()[0]
         self.model_path = Path(self._app.det_model.model_file)
+        self.recognition_path = Path(self._app.models["recognition"].model_file)
 
     def detect(self, frame: np.ndarray) -> list[Detection]:
+        # FaceAnalysis embeds each face from its landmark-aligned 112x112 crop
         return [
             Detection(
                 bbox=np.asarray(face.bbox, dtype=float),
                 score=float(face.det_score),
                 landmarks=np.asarray(face.kps, dtype=float),
+                embedding=np.asarray(face.embedding, dtype=float),
             )
             for face in self._app.get(frame)
         ]
@@ -70,4 +74,5 @@ class FaceDetector:
             "det_thresh": self.det_thresh,
             "det_size": [list(size) for size in np.atleast_2d(self._app.det_size).tolist()],
             "model_path": str(self.model_path),
+            "recognition_model_path": str(self.recognition_path),
         }

@@ -198,9 +198,10 @@ def run_selection(
     if config_file:
         custody.add(config_file, "input")
     info = detector.info()
-    if info.get("model_path"):
-        custody.add(info["model_path"], "model")
-        info["model_sha256"] = sha256_file(info["model_path"])
+    for key in ("model", "recognition_model"):
+        if info.get(f"{key}_path"):
+            custody.add(info[f"{key}_path"], "model")
+            info[f"{key}_sha256"] = sha256_file(info[f"{key}_path"])
 
     def written(path: Path) -> None:
         custody.add(path, "output")
