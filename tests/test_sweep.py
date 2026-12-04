@@ -3,6 +3,7 @@ import json
 import runpy
 import sys
 
+import pytest
 from test_selector import FakeDetector
 
 from forensiface.damage.simulator import CCTVDamageSimulator, damage_video
@@ -33,13 +34,28 @@ def test_ground_truth_from_the_source_video_matches_the_png_route(tmp_path):
 
 def test_sweep_aggregates_seeds_without_writing_all_frames(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr("forensiface.detect.detector.FaceDetector", FakeDetector)
-    out = tmp_path / "sweep"
-    monkeypatch.setattr(sys, "argv", [
-        "run_sweep.py", "--video", str(clip(tmp_path)), "--out", str(out),
-        "--damaged-root", str(tmp_path / "damaged"), "--presets", "medium", "severe",
-        "--seeds", "1", "2", "--frames", "memory",
-    ])
-    runpy.run_path(str(PROJECT_ROOT / "scripts" / "run_sweep.py"), run_name="__main__")
+    script, out = str(PROJECT_ROOT / "scripts" / "run_sweep.py"), tmp_path / "sweep"
+    children = []
+
+    def in_process(command, check):  # the child process, with the fake detector still in place
+        children.append(command)
+        monkeypatch.setattr(sys, "argv", command[1:])
+        runpy.run_path(command[1], run_name="__main__")
+
+    monkeypatch.setattr("subprocess.run", in_process)
+    source = str(clip(tmp_path))
+
+    def sweep(*seeds):
+        monkeypatch.setattr(sys, "argv", [
+            "run_sweep.py", "--video", source, "--out", str(out),
+            "--damaged-root", str(tmp_path / "damaged"), "--presets", "medium", "severe",
+            "--seeds", *seeds, "--frames", "memory",
+        ])
+        runpy.run_path(script, run_name="__main__")
+
+    sweep("1")
+    sweep("1", "2")  # seed 1 is reused, not redone
+    assert len(children) == 4
 
     assert "GB" in capsys.readouterr().out
     rows = {(r["preset"], r["quantity"]): r
@@ -56,3 +72,9 @@ def test_sweep_aggregates_seeds_without_writing_all_frames(tmp_path, monkeypatch
     saved = list((run / "selected_frames").glob("*_damaged.png"))
     assert len(saved) == len(picked) > 0
     assert str(saved[0].resolve()).replace("\\", "\\\\") in (run / "custody_log.jsonl").read_text()
+    assert float(rows["medium", "peak_working_set_gb"]["mean"]) > 0
+
+    (run / "run_done.json").unlink()  # a half-finished run is never overwritten
+    with pytest.raises(SystemExit, match="already exists"):
+        sweep("1", "2")
+    assert len(children) == 4

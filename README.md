@@ -263,6 +263,10 @@ Runs `medium`, `severe` and `destroyed` over seeds 42-46 and writes `sweep_summa
 standard deviation per quantity), `sweep_summary.png` and `metric_ablation.csv`. If all frame PNGs
 would exceed about 3 GB it processes frames in memory (`--frames` overrides this).
 
+Every preset and seed runs in its own process, one at a time. Peak RAM, peak committed memory (GPU
+memory is not counted) and run time are recorded per run. Pointing `--out` at an existing sweep
+extends it: finished runs (`run_done.json`) are reused, half-finished folders are refused.
+
 **PSNR is confounded by scene brightness** and content: the same damage gives a different PSNR on
 a dark backlit face than on a well lit one. Prefer `identity_similarity` (cosine between the
 ArcFace embeddings of the damaged and the clean face) when judging a quality metric, and note that

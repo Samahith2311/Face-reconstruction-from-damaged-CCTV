@@ -2,6 +2,10 @@
 
     python scripts/run_sweep.py --video data/raw/clip.mp4 --out outputs/sweep/
 
+Every preset and seed runs in its own process, one at a time, so memory is released between runs.
+Frames are streamed, never held as a whole video. An existing --out is extended: runs that already
+have run_done.json are reused, half-finished run folders are refused.
+
 Writes <out>/<video>_<preset>_seed<seed>/ (select_frames.py outputs), <out>/sweep_summary.csv
 (every quantity per seed with mean and standard deviation), <out>/sweep_summary.png and
 <out>/metric_ablation.csv (all runs). Damaged videos go to --damaged-root.
@@ -12,7 +16,10 @@ frames are processed in memory and PNGs are saved only for the selected ones.
 
 import argparse
 import csv
+import json
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import cv2
@@ -20,7 +27,7 @@ import numpy as np
 
 from forensiface.damage.simulator import PRESETS, CCTVDamageSimulator, damage_video
 from forensiface.select.pipeline import ABLATION_FIELDS, clean_source_frames, load_damage_metadata
-from forensiface.utils.custody import CustodyLog
+from forensiface.utils.custody import CustodyLog, sha256_file
 from forensiface.utils.io import read_frames, save_png, video_info
 
 PNG_LIMIT_BYTES = 3e9
@@ -131,61 +138,123 @@ def save_selected_frames(run_dir: Path, video: Path, result: dict, out_dir: Path
                 custody.add(path, "output")
 
 
+def peak_memory() -> dict:
+    """This process's peak RAM and committed memory in GB. GPU memory is not included."""
+    if sys.platform != "win32":
+        import resource
+
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024 / 1e9
+        return {"peak_working_set_gb": peak, "peak_commit_gb": None}
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("faults", wintypes.DWORD)] + [
+            (name, ctypes.c_size_t) for name in (
+                "peak_working_set", "working_set", "peak_paged", "paged", "peak_nonpaged",
+                "nonpaged", "commit", "peak_commit")]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.K32GetProcessMemoryInfo.argtypes = (
+        wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD)
+    counters = Counters(cb=ctypes.sizeof(Counters))
+    if not kernel32.K32GetProcessMemoryInfo(
+            kernel32.GetCurrentProcess(), ctypes.byref(counters), counters.cb):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return {"peak_working_set_gb": counters.peak_working_set / 1e9,
+            "peak_commit_gb": counters.peak_commit / 1e9}
+
+
+def run_one(video: Path, out: Path, damaged_root: str, preset: str, seed: int, k: int,
+            save_frames: bool) -> None:
+    """Damage, select and evaluate one preset and seed. run_done.json is written last."""
+    # imported late so --help and the parent process stay light
+    from forensiface.detect.detector import FaceDetector
+    from forensiface.select.pipeline import run_selection
+
+    start = time.perf_counter()
+    simulator = CCTVDamageSimulator.from_preset(preset, seed)
+    run_dir = damage_video(video, damaged_root, simulator, preset, save_frames)
+    metadata = load_damage_metadata(next(p for p in run_dir.glob("damaged.*") if p.is_file()))
+    run_out = out / run_dir.name
+    truth = {"clean_dir": run_dir / "clean"} if save_frames else {"clean_video": video}
+    result = run_selection(
+        run_dir / metadata["output_file"], run_out, FaceDetector(), k, **truth)
+    if not save_frames:
+        save_selected_frames(run_dir, video, result, run_out)
+    with open(run_out / "metric_ablation.csv", encoding="utf-8") as handle:
+        table = list(csv.DictReader(handle))
+    values = {name: result["eval"][name] for name in QUANTITIES}
+    for row in table:
+        name = f"spearman:{row['metric']}:{row['target']}"
+        values[name] = float(row["spearman"]) if row["spearman"] else None
+    values.update(seconds=time.perf_counter() - start, **peak_memory())
+    record = {"preset": preset, "seed": seed, "k": k, "video_sha256": sha256_file(video),
+              "values": values, "ablation": table}
+    (run_out / "run_done.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--video", required=True, help="clean input video")
-    parser.add_argument("--out", default="outputs/sweep/", help="must not exist yet")
+    parser.add_argument("--out", default="outputs/sweep/", help="new, or a sweep to extend")
     parser.add_argument("--damaged-root", default="data/damaged/sweep/")
     parser.add_argument("--presets", nargs="+", choices=PRESETS,
                         default=["medium", "severe", "destroyed"])
     parser.add_argument("--seeds", nargs="+", type=int, default=[42, 43, 44, 45, 46])
     parser.add_argument("--k", type=int, default=8)
     parser.add_argument("--frames", choices=("auto", "png", "memory"), default="auto")
+    parser.add_argument("--one", action="store_true", help=argparse.SUPPRESS)  # child process
     args = parser.parse_args()
-
-    # imported late so --help stays quick
-    from forensiface.detect.detector import FaceDetector
-    from forensiface.select.pipeline import run_selection
 
     video, out = Path(args.video), Path(args.out)
     try:
-        if out.exists():
-            raise FileExistsError(17, "output folder exists", str(out))
-        estimate = estimate_png_bytes(video, args.presets, args.seeds)
-        save_frames = args.frames == "png" or (
-            args.frames == "auto" and estimate <= PNG_LIMIT_BYTES)
-        print(f"{len(args.presets) * len(args.seeds)} runs; all frame PNGs would take about "
-              f"{estimate / 1e9:.1f} GB -> "
-              + ("writing them" if save_frames else "processing frames in memory"), flush=True)
-        out.mkdir(parents=True)
-        detector = FaceDetector()
+        if args.one:
+            run_one(video, out, args.damaged_root, args.presets[0], args.seeds[0], args.k,
+                    args.frames == "png")
+            return
+        wanted = [(preset, seed) for preset in args.presets for seed in args.seeds]
+        names = {run: f"{video.stem}_{run[0]}_seed{run[1]}" for run in wanted}
+        todo = [r for r in wanted if not (out / names[r] / "run_done.json").is_file()]
+        for run in todo:  # refuse before any work, so nothing is overwritten
+            for folder in (out / names[run], Path(args.damaged_root) / names[run]):
+                if folder.exists():
+                    raise FileExistsError(17, "output folder exists", str(folder))
+        save_frames = args.frames == "png"
+        if todo:
+            estimate = estimate_png_bytes(video, args.presets, args.seeds)
+            save_frames = save_frames or (args.frames == "auto" and estimate <= PNG_LIMIT_BYTES)
+            print(f"{len(wanted)} runs, {len(todo)} to do; all frame PNGs would take about "
+                  f"{estimate / 1e9:.1f} GB -> "
+                  + ("writing them" if save_frames else "processing frames in memory"), flush=True)
+        out.mkdir(parents=True, exist_ok=True)
+        video_hash = sha256_file(video)
         runs, ablation_rows = [], []
-        for preset in args.presets:
-            for seed in args.seeds:
-                simulator = CCTVDamageSimulator.from_preset(preset, seed)
-                run_dir = damage_video(video, args.damaged_root, simulator, preset, save_frames)
-                metadata = load_damage_metadata(
-                    next(p for p in run_dir.glob("damaged.*") if p.is_file()))
-                run_out = out / run_dir.name
-                truth = ({"clean_dir": run_dir / "clean"} if save_frames
-                         else {"clean_video": video})
-                result = run_selection(run_dir / metadata["output_file"], run_out, detector,
-                                       args.k, **truth)
-                if not save_frames:
-                    save_selected_frames(run_dir, video, result, run_out)
-                with open(run_out / "metric_ablation.csv", encoding="utf-8") as handle:
-                    table = list(csv.DictReader(handle))
-                ablation_rows += table
-                values = {name: result["eval"][name] for name in QUANTITIES}
-                for row in table:
-                    name = f"spearman:{row['metric']}:{row['target']}"
-                    values[name] = float(row["spearman"]) if row["spearman"] else None
-                runs.append({"preset": preset, "seed": seed, "values": values})
-                print(f"done {run_dir.name}", flush=True)
+        for preset, seed in wanted:
+            name = names[preset, seed]
+            if (preset, seed) in todo:
+                subprocess.run([
+                    sys.executable, __file__, "--one", "--video", str(video), "--out", str(out),
+                    "--damaged-root", args.damaged_root, "--presets", preset,
+                    "--seeds", str(seed), "--k", str(args.k),
+                    "--frames", "png" if save_frames else "memory",
+                ], check=True)
+            record = json.loads((out / name / "run_done.json").read_text(encoding="utf-8"))
+            if (record["k"], record["video_sha256"]) != (args.k, video_hash):
+                raise ValueError(f"{out / name} was made with another video or --k")
+            runs.append(record)
+            ablation_rows += record["ablation"]
+            values = record["values"]
+            print(f"{'done' if (preset, seed) in todo else 'reused'} {name}: "
+                  f"{values['seconds']:.0f} s, peak RAM {values['peak_working_set_gb']:.2f} GB, "
+                  f"peak commit {values['peak_commit_gb'] or 0:.2f} GB", flush=True)
     except FileExistsError as error:
         sys.exit(f"error: {error.filename} already exists; delete it or pick another folder")
+    except subprocess.CalledProcessError as error:
+        sys.exit(f"error: a run failed with exit code {error.returncode}")
     except (ValueError, OSError) as error:
         sys.exit(f"error: {error}")
 
