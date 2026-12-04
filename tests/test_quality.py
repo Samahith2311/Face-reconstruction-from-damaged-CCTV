@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 from skimage import data
 
+from forensiface.damage.simulator import CCTVDamageSimulator
 from forensiface.select.quality import (
     DEFAULT_WEIGHTS,
     combined_score,
@@ -50,8 +51,9 @@ def noisy(frame, sigma, seed=0):
     return np.clip(frame + noise, 0, 255).astype(np.uint8)
 
 
-# a real face photo with hair, shipped with scikit-image
-PHOTO = cv2.resize(data.astronaut()[60:220, 150:310, ::-1], (200, 200))
+# A real face photo with hair, shipped with scikit-image. Its pure black is lifted: the block
+# detector reads flat black as lost macroblocks, which would hide what the crack tests measure.
+PHOTO = np.maximum(cv2.resize(data.astronaut()[60:220, 150:310, ::-1], (200, 200)), 16)
 
 
 @pytest.mark.parametrize("crop", [textured(), PHOTO], ids=["textured", "photo"])
@@ -98,6 +100,29 @@ def test_crack_lines_raise_corruption():
 
     assert metrics(clean)["line_fraction"] == 0
     assert metrics(cracked)["line_fraction"] > 0.01
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_the_simulators_cracks_raise_corruption_on_a_face_photo(seed):
+    cracked = CCTVDamageSimulator({"cracks": {}}, seed).apply(PHOTO, 0, 1)[0]
+
+    assert metrics(PHOTO)["corruption"] < 0.01
+    assert metrics(cracked)["corruption"] > metrics(PHOTO)["corruption"] + 0.03
+
+
+def test_hair_eyebrows_and_thick_glasses_hardly_raise_corruption():
+    drawn = PHOTO.copy()
+    for centre in (65, 135):
+        cv2.ellipse(drawn, (centre, 85), (28, 20), 0, 0, 360, (25, 25, 25), 6, cv2.LINE_AA)
+        cv2.ellipse(drawn, (centre, 55), (26, 8), 0, 180, 360, (30, 40, 60), 7, cv2.LINE_AA)
+    cv2.line(drawn, (93, 83), (107, 83), (25, 25, 25), 5, cv2.LINE_AA)
+    rng = np.random.default_rng(3)
+    for _ in range(150):  # hair strands
+        x, y = int(rng.integers(20, 180)), int(rng.integers(20, 50))
+        end = (x + int(rng.integers(-8, 9)), y + int(rng.integers(4, 14)))
+        cv2.line(drawn, (x, y), end, (20, 25, 35), 1, cv2.LINE_AA)
+
+    assert metrics(drawn)["corruption"] < metrics(PHOTO)["corruption"] + 0.02
 
 
 def test_exposure_penalizes_dark_bright_and_flat():

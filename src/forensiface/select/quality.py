@@ -178,7 +178,34 @@ def _block_mask(crop: np.ndarray, gray: np.ndarray) -> np.ndarray:
 
 
 def _line_mask(gray: np.ndarray, blocks: np.ndarray) -> np.ndarray:
-    """Long thin dark lines (cracks). Eyebrows or glasses frames can trigger it too."""
+    """Thin dark lines (cracks) and the pixels just beside them, about 2 pixels each way.
+
+    A 5x5 black-hat answers only to dark structures thinner than about 5 pixels, so thick glasses
+    frames and eyebrows mostly do not. Small specks are dropped, then Hough keeps straight runs of
+    at least a fifth of the box width. Thin wire glasses or single long hairs can still trigger it.
+    """
+    # no smoothing first: it would erase a 1-2 pixel crack
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    dark = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, kernel) > CONSTANTS["crack_blackhat_min"]
+    dark = dark.astype(np.uint8) & (1 - cv2.dilate(blocks, np.ones((7, 7), np.uint8)))
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(dark, connectivity=8)
+    long_enough = np.maximum(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT]) >= 8
+    long_enough[0] = False  # the background
+    dark = long_enough[labels].astype(np.uint8)
+    mask = np.zeros_like(dark)
+    width = gray.shape[1]
+    lines = cv2.HoughLinesP(
+        dark * 255, 1, np.pi / 180, threshold=max(15, width // 8),
+        minLineLength=max(15, width // 5), maxLineGap=3,
+    )
+    if lines is not None:
+        for x1, y1, x2, y2 in lines.reshape(-1, 4):
+            cv2.line(mask, (int(x1), int(y1)), (int(x2), int(y2)), 1, 5)
+    return mask & cv2.dilate(dark, np.ones((5, 5), np.uint8))
+
+
+def _raw_line_mask(gray: np.ndarray, blocks: np.ndarray) -> np.ndarray:
+    """The earlier crack detector, kept only so that ``sharpness_raw`` stays the old metric."""
     smooth = cv2.medianBlur(gray, 3)
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
     dark = cv2.morphologyEx(smooth, cv2.MORPH_BLACKHAT, kernel) > CONSTANTS["crack_blackhat_min"]
@@ -239,7 +266,7 @@ def quality_metrics(frame: np.ndarray, bbox, score: float, landmarks, embedding=
     blocks = _block_mask(crop, gray)
     lines = _line_mask(gray, blocks)
     sharp, energy, sigma = _sharpness(gray, blocks | lines)
-    raw = _sharpness_raw(gray, blocks | lines)
+    raw = _sharpness_raw(gray, blocks | _raw_line_mask(gray, blocks))
     ratio = _boundary_ratio(gray, x1, y1)
     result.update(
         sharpness=sharp,
