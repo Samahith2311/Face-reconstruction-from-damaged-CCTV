@@ -69,8 +69,8 @@ def test_noise_alone_does_not_raise_sharpness(sigma):
     blurred = cv2.GaussianBlur(PHOTO, (0, 0), 3)
     flat = np.full((200, 200, 3), 128, np.uint8)
 
-    assert metrics(noisy(blurred, sigma))["sharpness"] < metrics(blurred)["sharpness"] + 0.02
-    assert metrics(noisy(flat, sigma))["sharpness"] < 0.1
+    for crop in (blurred, cv2.GaussianBlur(textured(), (0, 0), 3), flat):
+        assert metrics(noisy(crop, sigma))["sharpness"] < metrics(crop)["sharpness"] + 0.005
 
 
 def test_embed_norm_grows_with_the_vector_length_and_is_zero_without_one():

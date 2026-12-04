@@ -51,6 +51,8 @@ RAW_NAMES = (
 CONSTANTS = {
     "sharpness_half_point": 50.0,  # noise-corrected band energy that maps to about 0.5
     "sharpness_raw_half_point": 100.0,  # Laplacian variance that maps to 0.5
+    # the estimator under-counts noise that resizing has correlated, so subtract extra
+    "noise_subtraction": 2.0,
     "embed_norm_half_point": 20.0,  # ArcFace vector length that maps to 0.5
     "full_face_height_px": 112,
     "yaw_zero_deg": 60.0,
@@ -146,7 +148,7 @@ def _sharpness(gray: np.ndarray, damaged: np.ndarray) -> tuple[float, float, flo
         return 0.0, 0.0, 0.0
     energy = float(_band(small)[keep].var())
     sigma = noise_sigma(cv2.filter2D(small.astype(np.float32), -1, _NOISE_KERNEL)[keep])
-    noise = _BAND_NOISE_GAIN * sigma**2
+    noise = CONSTANTS["noise_subtraction"] * _BAND_NOISE_GAIN * sigma**2
     signal = max(energy - noise, 0.0)
     return signal / (signal + noise + CONSTANTS["sharpness_half_point"]), energy, sigma
 
