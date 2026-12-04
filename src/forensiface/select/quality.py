@@ -29,14 +29,16 @@ HIGHER_IS_WORSE = ("corruption", "blockiness")
 # A gate of 0 removes a face from selection. The corruption gate falls from 1 to 0 between
 # CORRUPTION_GATE_START and max_corruption.
 # The rest configure the false-face checks in select/reject.py. They were set from face geometry
-# and usual ArcFace similarities, not fitted to any footage.
+# and usual ArcFace similarities, except where a comment says calibrated (one clean clip).
 DEFAULT_GATES = {
     "min_det_score": 0.5,
     "min_face_px": 24,
     "max_corruption": 0.40,
     "min_eye_ratio": 0.2,  # eye distance / box width; frontal is about 0.4
     "max_eye_ratio": 0.7,
-    "max_nose_above_eyes": 0.0,  # in eye-to-mouth heights, for heads tilted far back
+    # in eye-to-mouth heights, for heads tilted far back; calibrated on clean footage with
+    # scripts/calibrate_checks.py
+    "max_nose_above_eyes": 0.14,
     "max_centre_jump": 0.5,  # face sizes per frame, from the predicted position
     "max_size_change": 1.5,  # size ratio per frame against the recent median
     "min_track_cosine": 0.25,

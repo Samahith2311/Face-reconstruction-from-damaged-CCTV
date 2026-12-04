@@ -120,7 +120,7 @@ python scripts/select_frames.py --video data/damaged/<run>/damaged.mp4 `
 | `--min-face-px` | 24 | size gate threshold, face box height in pixels |
 | `--max-corruption` | 0.40 | corrupted face fraction where the corruption gate reaches 0 (above 0.05) |
 | `--min-eye-ratio`, `--max-eye-ratio` | 0.2, 0.7 | landmark check: eye distance / box width |
-| `--max-nose-above-eyes` | 0 | landmark check: how far the nose may sit above the eye line, in eye-to-mouth heights |
+| `--max-nose-above-eyes` | 0.14 | landmark check: how far the nose may sit above the eye line, in eye-to-mouth heights |
 | `--max-centre-jump` | 0.5 | motion check: face sizes per frame from the predicted position |
 | `--max-size-change` | 1.5 | motion check: size ratio per frame against the recent median |
 | `--min-track-cosine` | 0.25 | identity check: cosine to the identity's median embedding |
@@ -263,6 +263,9 @@ python scripts/calibrate_checks.py --video data/raw/<clean clip>.mp4
 Uses the clean video only and takes every detection on it to be real. A threshold that rejects at
 most 0.5% of those faces is kept, otherwise it is loosened just enough; none is tightened. It
 prints the false rejection rate before and after and writes nothing.
+
+On the one clip used so far (366 clean faces) only the nose limit moved, from 0 to 0.14, taking
+false rejections from 18 (4.9%) to 1 (0.3%). The motion and identity limits already rejected none.
 
 ### Multi-seed sweep
 
