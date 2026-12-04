@@ -81,6 +81,16 @@ def test_main_track_longest_or_best_quality():
         main_track(faces, "biggest")
 
 
+def test_confident_evidence_beats_a_longer_weak_track():
+    weak = [{"track_id": 0, "score": 0.9, "det_score": 0.52}] * 10
+    strong = [{"track_id": 1, "score": 0.5, "det_score": 0.8}] * 2
+
+    assert main_track(weak + strong) == 1
+    assert main_track(weak + strong, "longest") == 0
+    assert main_track(weak + strong, "quality") == 0
+    assert main_track(weak, "evidence") == 0  # nothing confident: still a defined answer
+
+
 def test_other_faces_are_marked_not_main_track():
     per_frame, faces = detect_faces(
         [image(), image()], FakeDetector([[face(0), face(150)], [face(150)]])

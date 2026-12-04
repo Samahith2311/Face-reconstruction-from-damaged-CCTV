@@ -110,7 +110,6 @@ def evaluate(
     clean_faces: list[dict],
     selected_track: int | None,
     selected: set[tuple[int, int]] = frozenset(),
-    track_mode: str = "longest",
     source_indices: list[int] | None = None,
 ) -> tuple[dict, list[dict]]:
     """Compare damaged-frame detections and scores with the aligned clean frames.
@@ -142,7 +141,7 @@ def evaluate(
     on_track = by_index([f for f in usable if f["track_id"] == selected_track])
     # the old definition: only the main unmerged track of the clean video
     unmerged = [{"track_id": f["iou_track_id"], "score": f["score"]} for f in clean_faces]
-    single = main_track(unmerged, track_mode)
+    single = main_track(unmerged, "longest")
 
     def recall(frames: dict, references: list[dict]) -> float | None:
         hits = sum(best_match(t, frames.get(t["index"], []))[1] is not None for t in references)
@@ -258,7 +257,7 @@ def run_selection(
     detector,
     k: int = 8,
     min_gap: int = 3,
-    track_mode: str = "longest",
+    track_mode: str = "evidence",
     clean_dir: Path | str | None = None,
     weights: dict = DEFAULT_WEIGHTS,
     gates: dict = DEFAULT_GATES,
@@ -303,7 +302,8 @@ def run_selection(
     if clean_dir and len(clean_files) != len(per_frame):
         raise ValueError(f"{clean_dir} has {len(clean_files)} PNGs for {len(per_frame)} frames")
 
-    track = main_track(faces, track_mode)
+    settings = {**DEFAULT_GATES, **gates}
+    track = main_track(faces, track_mode, settings["min_evidence_det_score"])
     rows = build_rows(per_frame, faces, track, k, min_gap, source_indices, dropped)
     selected = [row for row in rows if row["selected"] == "yes"]
 
@@ -399,7 +399,7 @@ def run_selection(
         _, clean_faces = detect_faces(clean_stream(), detector, weights, gates=gates)
         scores, matched = evaluate(
             video, clean_stream(), faces, clean_faces, track,
-            {(r["index"], r["track_id"]) for r in selected}, track_mode, source_indices)
+            {(r["index"], r["track_id"]) for r in selected}, source_indices)
         scores["dropped_frames_excluded"] = len(dropped)
         (out_dir / "eval.json").write_text(json.dumps(scores, indent=2), encoding="utf-8")
         written(out_dir / "eval.json")

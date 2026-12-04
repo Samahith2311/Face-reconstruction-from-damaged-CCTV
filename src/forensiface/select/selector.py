@@ -24,7 +24,7 @@ from forensiface.select.reject import (
     run_shape_checks,
 )
 
-TRACK_MODES = ("longest", "quality")
+TRACK_MODES = ("evidence", "longest", "quality")
 BBOX_FIELDS = ("x1", "y1", "x2", "y2")
 FACE_FIELDS = (
     "track_id", "iou_track_id", *BBOX_FIELDS, *DEFAULT_WEIGHTS, *RAW_NAMES, "weighted_sum", *GATE_NAMES, "score",
@@ -98,12 +98,27 @@ def summarise_tracks(faces: list[dict]) -> dict[int, dict]:
     return tracks
 
 
-def main_track(faces: list[dict], mode: str = "longest") -> int | None:
-    """The longest track, or the one with the highest total quality. Ties: the earliest."""
+def main_track(
+    faces: list[dict],
+    mode: str = "evidence",
+    min_det_score: float = DEFAULT_GATES["min_evidence_det_score"],
+) -> int | None:
+    """The identity to select from. Ties: the earliest.
+
+    ``evidence``: most total quality from detections at or above ``min_det_score``, so many weak
+    detections do not outweigh a few confident ones. ``longest``: most frames. ``quality``: most
+    total quality from all detections.
+    """
     if mode not in TRACK_MODES:
         raise ValueError(f"track mode must be one of {TRACK_MODES}")
-    tracks = summarise_tracks(accepted(faces))
-    order = ("frames", "total_score") if mode == "longest" else ("total_score", "frames")
+    usable = accepted(faces)
+    tracks = summarise_tracks(usable)
+    if mode == "evidence":
+        strong = summarise_tracks([f for f in usable if f["det_score"] >= min_det_score])
+        for track, totals in tracks.items():
+            totals["evidence"] = strong.get(track, {}).get("total_score", 0.0)
+    order = {"evidence": ("evidence", "total_score"), "longest": ("frames", "total_score"),
+             "quality": ("total_score", "frames")}[mode]
     return max(tracks, key=lambda t: (*(tracks[t][name] for name in order), -t), default=None)
 
 

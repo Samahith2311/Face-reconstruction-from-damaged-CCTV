@@ -24,8 +24,8 @@ def main() -> None:
     parser.add_argument("--k", type=int, default=8, help="frames to select")
     parser.add_argument("--min-gap", type=int, default=3,
                         help="minimum distance between selected frames, in source frames")
-    parser.add_argument("--track", choices=TRACK_MODES, default="longest",
-                        help="which face track to select from")
+    parser.add_argument("--track", choices=TRACK_MODES, default="evidence",
+                        help="how to choose the identity to select from")
     parser.add_argument("--config", help="YAML or JSON file with weights and gate thresholds")
     parser.add_argument("--weights", help="e.g. sharpness=0.3,frontalness=0.2 (others unchanged)")
     parser.add_argument("--min-det-score", type=float, help="gate: detector score (default 0.5)")
@@ -40,6 +40,7 @@ def main() -> None:
         ("max-size-change", "motion check: size ratio per frame (1.5)"),
         ("min-track-cosine", "identity check: cosine to the track's median embedding (0.25)"),
         ("merge-cosine", "merge tracks whose median embeddings are this similar (0.35)"),
+        ("min-evidence-det-score", "detector score that counts as identity evidence (0.57)"),
     ):
         parser.add_argument(f"--{name}", type=float, help=text)
     args = parser.parse_args()
@@ -57,6 +58,7 @@ def main() -> None:
             max_nose_above_eyes=args.max_nose_above_eyes,
             max_centre_jump=args.max_centre_jump, max_size_change=args.max_size_change,
             min_track_cosine=args.min_track_cosine, merge_cosine=args.merge_cosine,
+            min_evidence_det_score=args.min_evidence_det_score,
         )
         result = run_selection(args.video, args.out, FaceDetector(), args.k, args.min_gap,
                                args.track, args.clean_dir, weights=weights, gates=gates,

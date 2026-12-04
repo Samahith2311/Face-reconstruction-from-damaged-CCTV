@@ -113,7 +113,8 @@ python scripts/select_frames.py --video data/damaged/<run>/damaged.mp4 `
 |---|---|---|
 | `--k` | 8 | frames to select (fewer if not enough qualify) |
 | `--min-gap` | 3 | two selected frames are at least this many source frames apart |
-| `--track` | `longest` | follow the `longest` identity, or the one with the highest total `quality` |
+| `--track` | `evidence` | identity to follow: `evidence` (most total quality from confident detections), `longest`, or `quality` (all detections) |
+| `--min-evidence-det-score` | 0.57 | detector score from which a face counts as evidence |
 | `--clean-dir` | none | aligned clean PNGs; also writes `eval.json` |
 | `--weights` | see below | `sharpness=0.3,frontalness=0.2,...`; metrics not named keep their value |
 | `--min-det-score` | 0.5 | detection gate threshold |
