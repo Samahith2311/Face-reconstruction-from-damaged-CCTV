@@ -1,0 +1,24 @@
+# Fitted on ONE video of one person. It may be badly overfit: leaving out a preset still leaves the same face, poses and lighting in the training data. A suggestion, not a validated result.
+# 326 matched faces, ridge 0.1.
+# embed_norm shares its network with the target, so it is flattered.
+#
+# held-out Spearman vs identity similarity, all metrics:
+#   left-out preset      n  fitted  default weighted_sum  det_score only
+#   destroyed            3   0.500   1.000                 0.500
+#   medium             233   0.516   0.310                 0.496
+#   severe              90   0.772   0.463                 0.111
+# held-out Spearman vs identity similarity, without embed_norm:
+#   left-out preset      n  fitted  default weighted_sum  det_score only
+#   destroyed            3   0.500   1.000                 0.500
+#   medium             233   0.304   0.310                 0.496
+#   severe              90   0.309   0.463                 0.111
+weights:
+  sharpness: 0.0405
+  face_size: 0.0
+  det_score: 0.1396
+  frontalness: 0.0
+  exposure: 0.0061
+  corruption: 0.0537
+  blockiness: 0.0
+  sharpness_raw: 0.0
+  embed_norm: 0.7601
