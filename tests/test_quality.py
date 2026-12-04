@@ -1,6 +1,7 @@
 import cv2
 import numpy as np
 import pytest
+from skimage import data
 
 from forensiface.select.quality import (
     DEFAULT_WEIGHTS,
@@ -42,6 +43,41 @@ def test_blur_lowers_sharpness_even_with_salt_and_pepper_noise():
 
     assert metrics(sharp)["sharpness"] > metrics(blurred)["sharpness"] + 0.3
     assert metrics(sharp)["sharpness"] > metrics(noisy)["sharpness"] + 0.3
+
+
+def noisy(frame, sigma, seed=0):
+    noise = np.random.default_rng(seed).normal(0, sigma, frame.shape)
+    return np.clip(frame + noise, 0, 255).astype(np.uint8)
+
+
+# a real face photo with hair, shipped with scikit-image
+PHOTO = cv2.resize(data.astronaut()[60:220, 150:310, ::-1], (200, 200))
+
+
+@pytest.mark.parametrize("crop", [textured(), PHOTO], ids=["textured", "photo"])
+@pytest.mark.parametrize("sigma", [8, 15, 30])
+def test_sharp_beats_blurred_and_noisy_blurred(crop, sigma):
+    blurred = cv2.GaussianBlur(crop, (0, 0), 3)
+    sharp = metrics(crop)["sharpness"]
+
+    assert sharp > metrics(blurred)["sharpness"] + 0.1
+    assert sharp > metrics(noisy(blurred, sigma))["sharpness"] + 0.1
+
+
+@pytest.mark.parametrize("sigma", [8, 15, 30, 50])
+def test_noise_alone_does_not_raise_sharpness(sigma):
+    blurred = cv2.GaussianBlur(PHOTO, (0, 0), 3)
+    flat = np.full((200, 200, 3), 128, np.uint8)
+
+    assert metrics(noisy(blurred, sigma))["sharpness"] < metrics(blurred)["sharpness"] + 0.02
+    assert metrics(noisy(flat, sigma))["sharpness"] < 0.1
+
+
+def test_embed_norm_grows_with_the_vector_length_and_is_zero_without_one():
+    short, long = (quality_metrics(textured(), BOX, 0.9, FRONTAL, np.full(512, v))
+                   for v in (0.2, 1.0))
+
+    assert 0 == metrics(textured())["embed_norm"] < short["embed_norm"] < long["embed_norm"] < 1
 
 
 @pytest.mark.parametrize("gray", [0, 128])
@@ -139,7 +175,8 @@ def test_damage_edges_do_not_count_as_sharpness():
     blocked[40:90, 40:120] = 0
     blocked[120:150, 60:150] = 128
 
-    assert metrics(blocked)["sharpness"] < metrics(blurred)["sharpness"] + 0.03
+    # a little slack: the pixels left after excluding the blocks can be busier than the whole face
+    assert metrics(blocked)["sharpness"] < metrics(blurred)["sharpness"] + 0.05
 
 
 @pytest.mark.parametrize("bottom", [68, 100])  # 30% and 50% of the face box lost

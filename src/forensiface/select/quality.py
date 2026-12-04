@@ -21,6 +21,9 @@ DEFAULT_WEIGHTS = {
     "exposure": 0.10,
     "corruption": 0.10,
     "blockiness": 0.05,
+    # recorded for comparison; weight 0, so they do not change the default score
+    "sharpness_raw": 0.0,
+    "embed_norm": 0.0,
 }
 HIGHER_IS_WORSE = ("corruption", "blockiness")
 # A gate of 0 removes a face from selection. The corruption gate falls from 1 to 0 between
@@ -42,11 +45,13 @@ CORRUPTION_GATE_START = 0.05
 GATE_NAMES = ("corruption_gate", "det_gate", "size_gate", "gate")
 # Unmapped values behind the metrics, kept for analysis. Not part of the score.
 RAW_NAMES = (
-    "sharpness_laplacian_var", "face_height_px", "yaw_deg", "pitch_deg", "roll_deg",
+    "sharpness_band_energy", "noise_sigma", "embedding_norm", "sharpness_laplacian_var", "face_height_px", "yaw_deg", "pitch_deg", "roll_deg",
     "brightness", "contrast", "block_fraction", "line_fraction", "block_boundary_ratio",
 )
 CONSTANTS = {
-    "sharpness_half_point": 100.0,  # Laplacian variance that maps to 0.5
+    "sharpness_half_point": 50.0,  # noise-corrected band energy that maps to about 0.5
+    "sharpness_raw_half_point": 100.0,  # Laplacian variance that maps to 0.5
+    "embed_norm_half_point": 20.0,  # ArcFace vector length that maps to 0.5
     "full_face_height_px": 112,
     "yaw_zero_deg": 60.0,
     "pitch_zero_deg": 40.0,
@@ -102,12 +107,54 @@ def laplacian_variance(gray: np.ndarray) -> float:
     return float(cv2.Laplacian(gray, cv2.CV_64F).var())
 
 
-def _sharpness(gray: np.ndarray, damaged: np.ndarray) -> float:
-    # fixed size so big and small faces compare; median so sensor noise does not read as detail
-    small = cv2.medianBlur(cv2.resize(gray, (112, 112), interpolation=cv2.INTER_AREA), 3)
+_NOISE_KERNEL = np.array([[0, 1, 0], [1, -4, 1], [0, 1, 0]], np.float32)
+
+
+def noise_sigma(values: np.ndarray) -> float:
+    """Noise standard deviation from the median absolute Laplacian, which ignores sparse edges.
+
+    ``values`` are Laplacian responses (kernel above). For white noise their spread is
+    sqrt(20) * sigma.
+    """
+    return float(np.median(np.abs(values)) / (0.6745 * np.sqrt(20)))
+
+
+def _band(gray: np.ndarray) -> np.ndarray:
+    """Mid frequencies of a lightly denoised image: median, then difference of Gaussians."""
+    clean = cv2.medianBlur(gray, 3).astype(np.float32)
+    return cv2.GaussianBlur(clean, (0, 0), 0.8) - cv2.GaussianBlur(clean, (0, 0), 2.0)
+
+
+# band energy that white noise of sigma 1 leaves behind, measured once with a fixed seed
+_BAND_NOISE_GAIN = float(_band(
+    np.random.default_rng(0).normal(128, 10, (512, 512)).clip(0, 255).round().astype(np.uint8)
+).var()) / 100
+
+
+def _face_112(gray: np.ndarray, damaged: np.ndarray, margin: int) -> tuple[np.ndarray, np.ndarray]:
+    """The face at a fixed size, so big and small faces compare, and its undamaged pixels."""
+    small = cv2.resize(gray, (112, 112), interpolation=cv2.INTER_AREA)
     # leave out damaged pixels, or the hard edges of blocks and cracks would count as detail
     skip = cv2.resize(damaged.astype(np.uint8), (112, 112), interpolation=cv2.INTER_NEAREST)
-    keep = cv2.dilate(skip, np.ones((5, 5), np.uint8)) == 0
+    return small, cv2.dilate(skip, np.ones((margin, margin), np.uint8)) == 0
+
+
+def _sharpness(gray: np.ndarray, damaged: np.ndarray) -> tuple[float, float, float]:
+    """(score, band energy, noise sigma). Energy expected from the noise is subtracted."""
+    small, keep = _face_112(gray, damaged, 13)  # the band filter reaches 6 pixels
+    if keep.sum() < 112:
+        return 0.0, 0.0, 0.0
+    energy = float(_band(small)[keep].var())
+    sigma = noise_sigma(cv2.filter2D(small.astype(np.float32), -1, _NOISE_KERNEL)[keep])
+    noise = _BAND_NOISE_GAIN * sigma**2
+    signal = max(energy - noise, 0.0)
+    return signal / (signal + noise + CONSTANTS["sharpness_half_point"]), energy, sigma
+
+
+def _sharpness_raw(gray: np.ndarray, damaged: np.ndarray) -> float:
+    """The earlier metric: Laplacian variance after a median filter. Noise still raises it."""
+    small, keep = _face_112(gray, damaged, 5)
+    small = cv2.medianBlur(small, 3)
     return float(cv2.Laplacian(small, cv2.CV_64F)[keep].var()) if keep.sum() >= 112 else 0.0
 
 
@@ -161,13 +208,16 @@ def _boundary_ratio(gray: np.ndarray, x0: int, y0: int) -> float:
     return (float(np.mean(across)) + 0.5) / (float(np.mean(inside)) + 0.5)
 
 
-def quality_metrics(frame: np.ndarray, bbox, score: float, landmarks) -> dict:
+def quality_metrics(frame: np.ndarray, bbox, score: float, landmarks, embedding=None) -> dict:
     """All metrics and raw values for one detected face in a BGR frame."""
     x1, y1, x2, y2 = crop_box(frame.shape, bbox)
     height_px = float(bbox[3] - bbox[1])
     yaw, pitch, roll = head_pose(landmarks)
     result = dict.fromkeys((*DEFAULT_WEIGHTS, *RAW_NAMES), 0.0)
+    norm = 0.0 if embedding is None else float(np.linalg.norm(embedding))
     result.update(
+        embed_norm=norm / (norm + CONSTANTS["embed_norm_half_point"]),
+        embedding_norm=norm,
         face_size=float(np.clip(height_px / CONSTANTS["full_face_height_px"], 0, 1)),
         det_score=float(np.clip(score, 0, 1)),
         frontalness=float(
@@ -186,17 +236,21 @@ def quality_metrics(frame: np.ndarray, bbox, score: float, landmarks) -> dict:
     brightness, contrast = float(gray.mean()), float(gray.std())
     blocks = _block_mask(crop, gray)
     lines = _line_mask(gray, blocks)
-    sharp = _sharpness(gray, blocks | lines)
+    sharp, energy, sigma = _sharpness(gray, blocks | lines)
+    raw = _sharpness_raw(gray, blocks | lines)
     ratio = _boundary_ratio(gray, x1, y1)
     result.update(
-        sharpness=sharp / (sharp + CONSTANTS["sharpness_half_point"]),
+        sharpness=sharp,
+        sharpness_raw=raw / (raw + CONSTANTS["sharpness_raw_half_point"]),
+        sharpness_band_energy=energy,
+        noise_sigma=sigma,
         exposure=float(
             np.interp(brightness, CONSTANTS["brightness_ramp"], [0, 1, 1, 0])
             * min(contrast / CONSTANTS["full_contrast_std"], 1)
         ),
         corruption=float((blocks | lines).mean()),
         blockiness=float(np.clip(ratio - 1, 0, 1)),
-        sharpness_laplacian_var=sharp, brightness=brightness, contrast=contrast,
+        sharpness_laplacian_var=raw, brightness=brightness, contrast=contrast,
         block_fraction=float(blocks.mean()), line_fraction=float(lines.mean()),
         block_boundary_ratio=ratio,
     )

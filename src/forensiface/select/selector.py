@@ -63,7 +63,8 @@ def detect_faces(
         ids = tracker.update(index, [d.bbox for d in detections])
         per_frame.append({"index": index, "n_faces": len(detections), "reason": reason})
         for track_id, found in zip(ids, detections, strict=True):
-            metrics = quality_metrics(frame, found.bbox, found.score, found.landmarks)
+            metrics = quality_metrics(
+                frame, found.bbox, found.score, found.landmarks, found.embedding)
             total, gated = weighted_sum(metrics, weights), gate_values(metrics, gates)
             faces.append({
                 "index": index,
