@@ -129,6 +129,17 @@ def test_run_writes_every_output_with_custody_and_eval(damaged_run, tmp_path):
     assert evaluation["precision_selected"] == 1 and evaluation["precision_all_detections"] == 1
     assert evaluation["rejected_false_faces"] == 0
     assert -1 <= evaluation["spearman_score_vs_psnr"] <= 1
+    assert evaluation["mean_identity_similarity"] == pytest.approx(1)  # the fake never changes
+    assert evaluation["spearman_score_vs_identity_similarity"] is None or abs(
+        evaluation["spearman_score_vs_identity_similarity"]) <= 1
+    assert 0 < evaluation["mean_ssim"] < 1
+    table = list(csv.DictReader((out / "metric_ablation.csv").open(encoding="utf-8")))
+    assert {(r["metric"], r["target"]) for r in table} >= {
+        ("combined_score", "identity_similarity"), ("sharpness_raw", "ssim"),
+        ("embed_norm", "psnr")}
+    assert all(r["preset"] == "medium" and r["correlation_n"] for r in table)
+    assert len(list(csv.DictReader((out / "matched_faces.csv").open()))) == (
+        evaluation["correlation_n"])
 
     with pytest.raises(FileExistsError):
         run_selection(damaged_run / "damaged.mp4", out, FakeDetector())
@@ -185,6 +196,14 @@ def test_real_detector_embeds_every_detection():
 
     assert found
     assert all(f.embedding.shape == (512,) and np.linalg.norm(f.embedding) > 1 for f in found)
+
+
+def test_spearman_leaves_out_missing_values_and_says_when_undefined():
+    from forensiface.select.pipeline import spearman
+
+    assert spearman([1, 2, 3, 4], [10, None, 30, 40]) == (pytest.approx(1), 3)
+    assert spearman([1, 2], [1, 2]) == (None, 2)
+    assert spearman([1, 1, 1], [1, 2, 3]) == (None, 3)
 
 
 def test_gates_remove_the_right_frames():

@@ -9,6 +9,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from scipy.stats import spearmanr
+from skimage.metrics import structural_similarity
 
 from forensiface.detect.track import IoUTracker, iou
 from forensiface.select.quality import (
@@ -16,9 +17,11 @@ from forensiface.select.quality import (
     CORRUPTION_GATE_START,
     DEFAULT_GATES,
     DEFAULT_WEIGHTS,
+    HIGHER_IS_WORSE,
     crop_box,
     laplacian_variance,
 )
+from forensiface.select.reject import unit
 from forensiface.select.selector import (
     FACE_FIELDS,
     ROW_FIELDS,
@@ -34,7 +37,43 @@ from forensiface.utils.custody import CustodyLog, sha256_file
 from forensiface.utils.io import read_frames, save_png
 
 EVAL_IOU_THRESHOLD = 0.3
-_PACKAGES = ("torch", "numpy", "opencv-python", "scipy", "insightface", "onnxruntime-gpu")
+# what a good quality score should predict, measured against the clean frame
+TARGETS = ("identity_similarity", "ssim", "psnr")
+MATCHED_FIELDS = (
+    "source_index", "index", "track_id", "rejected_reason", "iou", *DEFAULT_WEIGHTS,
+    "weighted_sum", "gate", "score", *TARGETS,
+)
+ABLATION_FIELDS = (
+    "preset", "seed", "metric", "target", "expected_sign", "spearman", "correlation_n",
+)
+_PACKAGES = ("torch", "numpy", "opencv-python", "scipy", "scikit-image", "insightface",
+             "onnxruntime-gpu")
+
+
+def spearman(x: list, y: list) -> tuple[float | None, int]:
+    """(rank correlation or None if undefined, number of pairs). Pairs with a None are left out."""
+    pairs = [(a, b) for a, b in zip(x, y, strict=True) if a is not None and b is not None]
+    if len(pairs) < 3:
+        return None, len(pairs)
+    first, second = np.array(pairs, dtype=float).T
+    if np.ptp(first) == 0 or np.ptp(second) == 0:
+        return None, len(pairs)
+    return float(spearmanr(first, second).statistic), len(pairs)
+
+
+def ablation(matched: list[dict], preset=None, seed=None) -> list[dict]:
+    """Spearman of every single metric and of the combined score against every target."""
+    table = []
+    for metric in (*DEFAULT_WEIGHTS, "score"):
+        for target in TARGETS:
+            value, n = spearman([m[metric] for m in matched], [m[target] for m in matched])
+            table.append({
+                "preset": preset, "seed": seed,
+                "metric": "combined_score" if metric == "score" else metric, "target": target,
+                "expected_sign": -1 if metric in HIGHER_IS_WORSE else 1,
+                "spearman": value, "correlation_n": n,
+            })
+    return table
 
 
 def read_png(path: Path) -> np.ndarray:
@@ -65,12 +104,16 @@ def evaluate(
     selected_track: int | None,
     selected: set[tuple[int, int]] = frozenset(),
     track_mode: str = "longest",
-) -> dict:
+    source_indices: list[int] | None = None,
+) -> tuple[dict, list[dict]]:
     """Compare damaged-frame detections and scores with the aligned clean frames.
 
     The reference is the detector's own output on the clean frames, not hand labels. Every clean
     face counts for recall, whatever its track. Rejected faces never count as found.
     ``selected`` holds (frame index, track id) of the selected faces.
+
+    Returns the summary and one record per clean face that any damaged detection matched,
+    rejected or not, so that correlations do not depend on the rejection settings.
     """
 
     def box(face: dict) -> list[float]:
@@ -98,26 +141,39 @@ def evaluate(
         hits = sum(best_match(t, frames.get(t["index"], []))[1] is not None for t in references)
         return hits / len(references) if references else None
 
-    ious, scores, psnrs, ratios = [], [], [], []
+    ious, matched, ratios = [], [], []
     for index, (damaged, clean_file) in enumerate(
         zip(read_frames(video), clean_files, strict=True)
     ):
         for reference in truth.get(index, []):
-            overlap, face = best_match(reference, kept.get(index, []))
+            usable_overlap, usable_face = best_match(reference, kept.get(index, []))
+            if usable_face is not None:
+                ious.append(usable_overlap)
+            overlap, face = best_match(reference, found.get(index, []))
             if face is None:
                 continue
-            ious.append(overlap)
             x1, y1, x2, y2 = crop_box(damaged.shape, box(reference))
             crop, original = damaged[y1:y2, x1:x2], read_png(clean_file)[y1:y2, x1:x2]
-            scores.append(face["score"])
-            psnrs.append(cv2.PSNR(original, crop))
             gray = [cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) for image in (crop, original)]
             ratios.append(laplacian_variance(gray[0]) / (laplacian_variance(gray[1]) + 1e-9))
+            same = face["embedding"] is not None and reference["embedding"] is not None
+            matched.append({
+                **face,
+                "source_index": index if source_indices is None else source_indices[index],
+                "iou": overlap,
+                # each crop is aligned by its own detection's landmarks, as a user would get it
+                "identity_similarity":
+                    float(unit(face["embedding"]) @ unit(reference["embedding"])) if same else None,
+                "ssim": float(structural_similarity(gray[1], gray[0], data_range=255))
+                    if min(gray[0].shape) >= 7 else None,
+                "psnr": float(cv2.PSNR(original, crop)),
+            })
 
-    def correlation(values: list[float]) -> float | None:
-        if len(values) < 3 or np.ptp(scores) == 0 or np.ptp(values) == 0:
-            return None  # undefined
-        return float(spearmanr(scores, values).statistic)
+    def mean(name: str) -> float | None:
+        values = [m[name] for m in matched if m[name] is not None]
+        return float(np.mean(values)) if values else None
+
+    scores = [m["score"] for m in matched]
 
     def real(face: dict) -> bool:
         return best_match(face, truth.get(face["index"], []))[1] is not None
@@ -127,7 +183,7 @@ def evaluate(
 
     chosen = [f for f in damaged_faces if (f["index"], f["track_id"]) in selected]
     rejected = [f for f in damaged_faces if f["rejected_reason"]]
-    return {
+    summary = {
         "iou_threshold": EVAL_IOU_THRESHOLD,
         "frames_compared": len(clean_files),
         "clean_faces_total": len(clean_faces),
@@ -145,11 +201,15 @@ def evaluate(
         "rejected_but_matching_clean_box": sum(map(real, rejected)),
         "clean_detections_rejected": sum(bool(f["rejected_reason"]) for f in clean_faces),
         "mean_iou": float(np.mean(ious)) if ious else None,
-        "mean_face_psnr_db": float(np.mean(psnrs)) if psnrs else None,
-        "spearman_score_vs_psnr": correlation(psnrs),
-        "spearman_score_vs_sharpness_ratio": correlation(ratios),
-        "correlation_n": len(scores),
+        "mean_identity_similarity": mean("identity_similarity"),
+        "mean_ssim": mean("ssim"),
+        "mean_face_psnr_db": mean("psnr"),
+        **{f"spearman_score_vs_{t}": spearman(scores, [m[t] for m in matched])[0]
+           for t in TARGETS},
+        "spearman_score_vs_sharpness_ratio": spearman(scores, ratios)[0],
+        "correlation_n": len(matched),
     }
+    return summary, matched
 
 
 def _write_csv(path: Path, fields: tuple, rows: list[dict]) -> None:
@@ -319,10 +379,17 @@ def run_selection(
         for path in clean_files:
             custody.add(path, "input")
         _, clean_faces = detect_faces(map(read_png, clean_files), detector, weights, gates=gates)
-        scores = evaluate(video, clean_files, faces, clean_faces, track,
-                          {(r["index"], r["track_id"]) for r in selected}, track_mode)
+        scores, matched = evaluate(
+            video, clean_files, faces, clean_faces, track,
+            {(r["index"], r["track_id"]) for r in selected}, track_mode, source_indices)
         scores["dropped_frames_excluded"] = len(dropped)
         (out_dir / "eval.json").write_text(json.dumps(scores, indent=2), encoding="utf-8")
         written(out_dir / "eval.json")
+        _write_csv(out_dir / "matched_faces.csv", MATCHED_FIELDS, matched)
+        written(out_dir / "matched_faces.csv")
+        damage = result["damage"] or {}
+        _write_csv(out_dir / "metric_ablation.csv", ABLATION_FIELDS,
+                   ablation(matched, damage.get("preset"), damage.get("seed")))
+        written(out_dir / "metric_ablation.csv")
         result["eval"] = scores
     return result

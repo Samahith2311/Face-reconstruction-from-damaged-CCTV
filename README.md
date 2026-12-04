@@ -211,5 +211,12 @@ The reference is **the same detector run on the clean frames**, not hand labels.
 | `spearman_score_vs_psnr` | rank correlation of quality score with PSNR of the damaged face box against the clean one |
 | `spearman_score_vs_sharpness_ratio` | same, against damaged / clean Laplacian variance (noise raises this ratio) |
 
+**PSNR is confounded by scene brightness** and content: the same damage gives a different PSNR on
+a dark backlit face than on a well lit one. Prefer `identity_similarity` (cosine between the
+ArcFace embeddings of the damaged and the clean face) when judging a quality metric, and note that
+`embed_norm` comes from the same network as that target, so its correlation flatters it.
+`metric_ablation.csv` lists the Spearman correlation of every metric and of the combined score
+against identity similarity, SSIM and PSNR; `matched_faces.csv` holds the underlying values.
+
 Dropped frames have no clean counterpart and are excluded; `dropped_frames_excluded` counts them.
 Neighbouring frames are not independent samples, so treat the correlations as descriptive.

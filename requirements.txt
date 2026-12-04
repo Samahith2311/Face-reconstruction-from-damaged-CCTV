@@ -3,6 +3,7 @@ torch==2.14.1+cu130
 numpy==2.4.6
 opencv-python==5.1.0.95
 scipy==1.17.1
+scikit-image==0.26.0
 # insightface also pulls CPU "onnxruntime"; see README for the one extra step
 insightface==2.1
 onnxruntime-gpu==1.32.0
