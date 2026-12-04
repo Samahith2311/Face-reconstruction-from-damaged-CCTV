@@ -100,6 +100,43 @@ def run_shape_checks(faces: list[dict], gates: dict) -> None:
         check_motion([f for f in track if f["landmarks_ok"]], gates)
 
 
+def merge_tracks(faces: list[dict], threshold: float) -> None:
+    """Give tracks of the same person one track id, however far apart in time they are.
+
+    Longest first, each track joins the most similar group whose median embedding is at least
+    ``threshold`` similar. Two faces in the same frame are never the same person. The original id
+    is kept in ``iou_track_id``; a group takes the smallest of its ids.
+    """
+    for face in faces:
+        face["iou_track_id"] = face["track_id"]
+    tracks = by_track(faces)
+    usable = {t: [f for f in fs if f["landmarks_ok"] and f["temporal_ok"]]
+              for t, fs in tracks.items()}
+    groups: list[dict] = []
+    for track in sorted(tracks, key=lambda t: (-len(usable[t]), t)):
+        median = median_embedding(usable[track])
+        frames = {f["index"] for f in tracks[track]}
+        best, best_cosine = None, threshold
+        for group in groups:
+            if median is None or group["median"] is None or frames & group["frames"]:
+                continue
+            cosine = float(median @ group["median"])
+            if cosine >= best_cosine:
+                best, best_cosine = group, cosine
+        if best is None:
+            groups.append({"ids": [track], "frames": frames, "median": median,
+                           "faces": usable[track]})
+        else:
+            best["ids"].append(track)
+            best["frames"] |= frames
+            best["faces"] = best["faces"] + usable[track]
+            best["median"] = median_embedding(best["faces"])
+    for group in groups:
+        for track in group["ids"]:
+            for face in tracks[track]:
+                face["track_id"] = min(group["ids"])
+
+
 def run_identity_check(faces: list[dict], gates: dict) -> None:
     """Compare each face with its track's median embedding, then record why faces were rejected.
 

@@ -38,6 +38,7 @@ def main() -> None:
         ("max-centre-jump", "motion check: face sizes per frame (0.5)"),
         ("max-size-change", "motion check: size ratio per frame (1.5)"),
         ("min-track-cosine", "identity check: cosine to the track's median embedding (0.25)"),
+        ("merge-cosine", "merge tracks whose median embeddings are this similar (0.35)"),
     ):
         parser.add_argument(f"--{name}", type=float, help=text)
     args = parser.parse_args()
@@ -53,7 +54,7 @@ def main() -> None:
             min_face_px=args.min_face_px, max_corruption=args.max_corruption,
             min_eye_ratio=args.min_eye_ratio, max_eye_ratio=args.max_eye_ratio,
             max_centre_jump=args.max_centre_jump, max_size_change=args.max_size_change,
-            min_track_cosine=args.min_track_cosine,
+            min_track_cosine=args.min_track_cosine, merge_cosine=args.merge_cosine,
         )
         result = run_selection(args.video, args.out, FaceDetector(), args.k, args.min_gap,
                                args.track, args.clean_dir, weights=weights, gates=gates,

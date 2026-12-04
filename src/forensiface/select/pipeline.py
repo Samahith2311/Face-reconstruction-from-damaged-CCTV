@@ -62,55 +62,65 @@ def evaluate(
     clean_files: list[Path],
     damaged_faces: list[dict],
     clean_faces: list[dict],
-    clean_track: int | None,
+    selected_track: int | None,
     selected: set[tuple[int, int]] = frozenset(),
+    track_mode: str = "longest",
 ) -> dict:
     """Compare damaged-frame detections and scores with the aligned clean frames.
 
-    The reference is the detector's own output on the clean frames, not hand labels: its main
-    track for recall, and any of its boxes for precision. Rejected faces never count as found.
+    The reference is the detector's own output on the clean frames, not hand labels. Every clean
+    face counts for recall, whatever its track. Rejected faces never count as found.
     ``selected`` holds (frame index, track id) of the selected faces.
     """
-    reference = {f["index"]: f for f in clean_faces if f["track_id"] == clean_track}
-    found: dict[int, list[dict]] = {}
-    for face in accepted(damaged_faces):
-        found.setdefault(face["index"], []).append(face)
+
+    def box(face: dict) -> list[float]:
+        return [face[name] for name in ("x1", "y1", "x2", "y2")]
+
+    def by_index(faces: list[dict]) -> dict[int, list[dict]]:
+        frames: dict[int, list[dict]] = {}
+        for face in faces:
+            frames.setdefault(face["index"], []).append(face)
+        return frames
+
+    def best_match(truth: dict, faces: list[dict]) -> tuple[float, dict | None]:
+        overlaps = [(iou(box(truth), box(f)), f) for f in faces]
+        overlap, face = max(overlaps, key=lambda o: o[0], default=(0.0, None))
+        return (overlap, face) if overlap >= EVAL_IOU_THRESHOLD else (0.0, None)
+
+    truth, found, usable = by_index(clean_faces), by_index(damaged_faces), accepted(damaged_faces)
+    kept = by_index(usable)
+    on_track = by_index([f for f in usable if f["track_id"] == selected_track])
+    # the old definition: only the main unmerged track of the clean video
+    unmerged = [{"track_id": f["iou_track_id"], "score": f["score"]} for f in clean_faces]
+    single = main_track(unmerged, track_mode)
+
+    def recall(frames: dict, references: list[dict]) -> float | None:
+        hits = sum(best_match(t, frames.get(t["index"], []))[1] is not None for t in references)
+        return hits / len(references) if references else None
 
     ious, scores, psnrs, ratios = [], [], [], []
     for index, (damaged, clean_file) in enumerate(
         zip(read_frames(video), clean_files, strict=True)
     ):
-        if index not in reference:
-            continue
-        box = [reference[index][name] for name in ("x1", "y1", "x2", "y2")]
-        overlaps = [
-            (iou(box, [f["x1"], f["y1"], f["x2"], f["y2"]]), f["score"])
-            for f in found.get(index, [])
-        ]
-        overlap, score = max(overlaps, default=(0.0, 0.0))
-        if overlap < EVAL_IOU_THRESHOLD:
-            continue
-        ious.append(overlap)
-        x1, y1, x2, y2 = crop_box(damaged.shape, box)
-        crop, truth = damaged[y1:y2, x1:x2], read_png(clean_file)[y1:y2, x1:x2]
-        scores.append(score)
-        psnrs.append(cv2.PSNR(truth, crop))
-        gray = [cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) for image in (crop, truth)]
-        ratios.append(laplacian_variance(gray[0]) / (laplacian_variance(gray[1]) + 1e-9))
+        for reference in truth.get(index, []):
+            overlap, face = best_match(reference, kept.get(index, []))
+            if face is None:
+                continue
+            ious.append(overlap)
+            x1, y1, x2, y2 = crop_box(damaged.shape, box(reference))
+            crop, original = damaged[y1:y2, x1:x2], read_png(clean_file)[y1:y2, x1:x2]
+            scores.append(face["score"])
+            psnrs.append(cv2.PSNR(original, crop))
+            gray = [cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) for image in (crop, original)]
+            ratios.append(laplacian_variance(gray[0]) / (laplacian_variance(gray[1]) + 1e-9))
 
     def correlation(values: list[float]) -> float | None:
         if len(values) < 3 or np.ptp(scores) == 0 or np.ptp(values) == 0:
             return None  # undefined
         return float(spearmanr(scores, values).statistic)
 
-    truth_boxes: dict[int, list] = {}
-    for face in clean_faces:
-        truth_boxes.setdefault(face["index"], []).append(
-            [face[name] for name in ("x1", "y1", "x2", "y2")])
-
     def real(face: dict) -> bool:
-        box = [face[name] for name in ("x1", "y1", "x2", "y2")]
-        return any(iou(box, t) >= EVAL_IOU_THRESHOLD for t in truth_boxes.get(face["index"], []))
+        return best_match(face, truth.get(face["index"], []))[1] is not None
 
     def precision(faces: list[dict]) -> float | None:
         return sum(map(real, faces)) / len(faces) if faces else None
@@ -119,18 +129,21 @@ def evaluate(
     rejected = [f for f in damaged_faces if f["rejected_reason"]]
     return {
         "iou_threshold": EVAL_IOU_THRESHOLD,
+        "frames_compared": len(clean_files),
+        "clean_faces_total": len(clean_faces),
+        "recall_all_clean_faces": recall(kept, clean_faces),
+        "recall_all_clean_faces_raw_detector": recall(found, clean_faces),
+        "recall_selected_identity_track": recall(on_track, clean_faces),
+        "recall_single_clean_track_secondary": recall(
+            kept, [f for f in clean_faces if f["iou_track_id"] == single]),
         "precision_selected": precision(chosen),
         "selected_count": len(chosen),
         "precision_all_detections": precision(damaged_faces),
-        "precision_accepted_detections": precision(accepted(damaged_faces)),
+        "precision_accepted_detections": precision(usable),
         "detections": len(damaged_faces),
         "rejected_false_faces": len(rejected),
         "rejected_but_matching_clean_box": sum(map(real, rejected)),
         "clean_detections_rejected": sum(bool(f["rejected_reason"]) for f in clean_faces),
-        "frames_compared": len(clean_files),
-        "clean_face_frames": len(reference),
-        "still_detected_frames": len(ious),
-        "detection_recall": len(ious) / len(reference) if reference else None,
         "mean_iou": float(np.mean(ious)) if ious else None,
         "mean_face_psnr_db": float(np.mean(psnrs)) if psnrs else None,
         "spearman_score_vs_psnr": correlation(psnrs),
@@ -279,6 +292,10 @@ def run_selection(
         },
         "versions": _versions(),
         "main_track": track,
+        "merged_tracks": {
+            t: sorted({f["iou_track_id"] for f in faces if f["track_id"] == t})
+            for t in sorted({f["track_id"] for f in faces})
+        },
         "tracks": summarise_tracks(faces),
         "rejected_false_faces": {"total": len(rejected), "by_reason": dict(Counter(rejected))},
         "frames_total": len(rows),
@@ -302,9 +319,8 @@ def run_selection(
         for path in clean_files:
             custody.add(path, "input")
         _, clean_faces = detect_faces(map(read_png, clean_files), detector, weights, gates=gates)
-        scores = evaluate(video, clean_files, faces, clean_faces,
-                          main_track(clean_faces, track_mode),
-                          {(r["index"], r["track_id"]) for r in selected})
+        scores = evaluate(video, clean_files, faces, clean_faces, track,
+                          {(r["index"], r["track_id"]) for r in selected}, track_mode)
         scores["dropped_frames_excluded"] = len(dropped)
         (out_dir / "eval.json").write_text(json.dumps(scores, indent=2), encoding="utf-8")
         written(out_dir / "eval.json")

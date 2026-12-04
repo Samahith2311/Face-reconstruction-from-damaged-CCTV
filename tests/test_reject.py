@@ -91,6 +91,30 @@ def test_identity_threshold_is_configurable():
     assert faces[1]["identity_ok"] == int(cosines[1] >= 0)
 
 
+def test_the_same_person_is_merged_across_a_long_gap_and_others_are_not():
+    gap = [[]] * 30
+    per_frame, faces = run([[face()], [face()], *gap, [face(300)], *gap, [face(300, identity=7)]])
+
+    assert [f["iou_track_id"] for f in faces] == [0, 0, 1, 2]
+    assert [f["track_id"] for f in faces] == [0, 0, 0, 2]
+    rows = build_rows(per_frame, faces, main_track(faces), 8, 1, list(range(len(per_frame))))
+    assert sum(r["selected"] == "yes" for r in rows) == 3
+
+
+def test_two_faces_in_one_frame_are_never_merged():
+    _, faces = run([[face(0), face(300)]])
+
+    assert faces[0]["track_id"] != faces[1]["track_id"]
+
+
+def test_merge_threshold_is_configurable():
+    _, faces = run([[face()], *[[]] * 30, [face(300, identity=7)]], merge_cosine=0.0)
+    first, second = (f["embedding"] for f in faces)
+
+    merged = faces[0]["track_id"] == faces[1]["track_id"]
+    assert merged == bool(first @ second >= 0)
+
+
 def test_rejection_columns_reach_the_csv(tmp_path):
     from forensiface.select.selector import ROW_FIELDS
 

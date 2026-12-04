@@ -36,6 +36,7 @@ DEFAULT_GATES = {
     "max_centre_jump": 0.5,  # face sizes per frame, from the predicted position
     "max_size_change": 1.5,  # size ratio per frame against the recent median
     "min_track_cosine": 0.25,
+    "merge_cosine": 0.35,  # tracks this similar are one person
 }
 CORRUPTION_GATE_START = 0.05
 GATE_NAMES = ("corruption_gate", "det_gate", "size_gate", "gate")
@@ -276,6 +277,7 @@ def load_settings(config=None, weights_text: str | None = None, **thresholds) ->
         raise ValueError("min_eye_ratio must be below max_eye_ratio")
     if gates["max_size_change"] < 1:
         raise ValueError("max_size_change must be at least 1")
-    if gates["min_track_cosine"] > 1:
-        raise ValueError("min_track_cosine must be at most 1")
+    for name in ("min_track_cosine", "merge_cosine"):
+        if gates[name] > 1:
+            raise ValueError(f"{name} must be at most 1")
     return weights, gates

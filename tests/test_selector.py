@@ -124,7 +124,8 @@ def test_run_writes_every_output_with_custody_and_eval(damaged_run, tmp_path):
     assert logged[str((damaged_run / "damaged.mp4").resolve())] == meta["output_sha256"]
 
     evaluation = json.loads((out / "eval.json").read_text(encoding="utf-8"))
-    assert evaluation["detection_recall"] == 1 and evaluation["mean_iou"] == 1
+    assert evaluation["recall_all_clean_faces"] == 1 and evaluation["mean_iou"] == 1
+    assert evaluation["recall_selected_identity_track"] == 1
     assert evaluation["precision_selected"] == 1 and evaluation["precision_all_detections"] == 1
     assert evaluation["rejected_false_faces"] == 0
     assert -1 <= evaluation["spearman_score_vs_psnr"] <= 1
@@ -146,7 +147,7 @@ def test_no_face_anywhere_still_writes_a_record(damaged_run, tmp_path):
                            clean_dir=damaged_run / "clean")
 
     assert result["main_track"] is None and result["selected"] == []
-    assert result["eval"]["detection_recall"] is None
+    assert result["eval"]["recall_all_clean_faces"] is None
     assert (out / "frame_scores.csv").is_file()
     assert not (out / "contact_sheet.png").exists()
 

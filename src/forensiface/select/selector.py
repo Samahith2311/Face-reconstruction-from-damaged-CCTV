@@ -17,12 +17,17 @@ from forensiface.select.quality import (
     quality_metrics,
     weighted_sum,
 )
-from forensiface.select.reject import CHECK_FIELDS, run_identity_check, run_shape_checks
+from forensiface.select.reject import (
+    CHECK_FIELDS,
+    merge_tracks,
+    run_identity_check,
+    run_shape_checks,
+)
 
 TRACK_MODES = ("longest", "quality")
 BBOX_FIELDS = ("x1", "y1", "x2", "y2")
 FACE_FIELDS = (
-    "track_id", *BBOX_FIELDS, *DEFAULT_WEIGHTS, *RAW_NAMES, "weighted_sum", *GATE_NAMES, "score",
+    "track_id", "iou_track_id", *BBOX_FIELDS, *DEFAULT_WEIGHTS, *RAW_NAMES, "weighted_sum", *GATE_NAMES, "score",
     *CHECK_FIELDS,
 )
 ROW_FIELDS = (
@@ -72,7 +77,8 @@ def detect_faces(
                 "embedding": found.embedding,
             })
     settings = {**DEFAULT_GATES, **gates}
-    run_shape_checks(faces, settings)
+    run_shape_checks(faces, settings)  # motion is judged within the unmerged tracks
+    merge_tracks(faces, settings["merge_cosine"])
     run_identity_check(faces, settings)
     return per_frame, faces
 
