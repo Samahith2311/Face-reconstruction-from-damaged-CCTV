@@ -269,10 +269,13 @@ def damage_video(
     out_root: Path | str,
     simulator: CCTVDamageSimulator,
     preset: str | None = None,
+    save_frames: bool = True,
 ) -> Path:
     """Damage a video and write the run folder: video, clean/damaged PNGs, metadata.json.
 
-    Frame k in ``clean/`` is the ground truth for frame k in ``damaged/``. Raises
+    Frame k in ``clean/`` is the ground truth for frame k in ``damaged/``. With
+    ``save_frames=False`` no PNGs are written; the ground truth is then the input video at each
+    frame's ``source_index``. Raises
     ``FileExistsError`` instead of mixing a run into an existing folder. metadata.json is written
     last, so a folder without it is an incomplete run.
     """
@@ -285,8 +288,9 @@ def damage_video(
     run_dir = Path(out_root) / f"{input_path.stem}_{preset or 'custom'}_seed{simulator.seed}"
     run_dir.mkdir(parents=True)
     clean_dir, damaged_dir = run_dir / "clean", run_dir / "damaged"
-    clean_dir.mkdir()
-    damaged_dir.mkdir()
+    if save_frames:
+        clean_dir.mkdir()
+        damaged_dir.mkdir()
 
     writer = None
     frames: list[dict] = []
@@ -303,8 +307,9 @@ def damage_video(
                 video_path = run_dir / ("damaged.avi" if width % 2 or height % 2 else "damaged.mp4")
                 writer =open_writer(video_path, fps, (width, height))
             name = f"{len(frames):06d}.png"
-            save_png(clean_dir / name, frame)
-            save_png(damaged_dir / name, damaged)
+            if save_frames:
+                save_png(clean_dir / name, frame)
+                save_png(damaged_dir / name, damaged)
             writer.write(damaged)
             frames.append({"index": len(frames), "source_index": source_index, **record})
     finally:

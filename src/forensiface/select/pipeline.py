@@ -3,6 +3,7 @@
 import csv
 import json
 from collections import Counter
+from collections.abc import Callable, Iterable, Iterator
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
@@ -96,9 +97,15 @@ def load_damage_metadata(video: Path) -> dict | None:
     return metadata
 
 
+def clean_source_frames(source: Path, metadata: dict) -> Iterator[np.ndarray]:
+    """The ground-truth frames of a simulator run, decoded from its input video."""
+    wanted = {frame["source_index"] for frame in metadata["frames"]}
+    return (frame for i, frame in enumerate(read_frames(source)) if i in wanted)
+
+
 def evaluate(
     video: Path,
-    clean_files: list[Path],
+    clean_frames: Iterable[np.ndarray],
     damaged_faces: list[dict],
     clean_faces: list[dict],
     selected_track: int | None,
@@ -142,9 +149,11 @@ def evaluate(
         return hits / len(references) if references else None
 
     ious, matched, ratios = [], [], []
-    for index, (damaged, clean_file) in enumerate(
-        zip(read_frames(video), clean_files, strict=True)
+    compared = 0
+    for index, (damaged, clean) in enumerate(
+        zip(read_frames(video), clean_frames, strict=True)
     ):
+        compared += 1
         for reference in truth.get(index, []):
             usable_overlap, usable_face = best_match(reference, kept.get(index, []))
             if usable_face is not None:
@@ -153,7 +162,7 @@ def evaluate(
             if face is None:
                 continue
             x1, y1, x2, y2 = crop_box(damaged.shape, box(reference))
-            crop, original = damaged[y1:y2, x1:x2], read_png(clean_file)[y1:y2, x1:x2]
+            crop, original = damaged[y1:y2, x1:x2], clean[y1:y2, x1:x2]
             gray = [cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) for image in (crop, original)]
             ratios.append(laplacian_variance(gray[0]) / (laplacian_variance(gray[1]) + 1e-9))
             same = face["embedding"] is not None and reference["embedding"] is not None
@@ -185,7 +194,7 @@ def evaluate(
     rejected = [f for f in damaged_faces if f["rejected_reason"]]
     summary = {
         "iou_threshold": EVAL_IOU_THRESHOLD,
-        "frames_compared": len(clean_files),
+        "frames_compared": compared,
         "clean_faces_total": len(clean_faces),
         "recall_all_clean_faces": recall(kept, clean_faces),
         "recall_all_clean_faces_raw_detector": recall(found, clean_faces),
@@ -254,10 +263,12 @@ def run_selection(
     weights: dict = DEFAULT_WEIGHTS,
     gates: dict = DEFAULT_GATES,
     config_file: Path | str | None = None,
+    clean_video: Path | str | None = None,
 ) -> dict:
     """Select the best frames of ``video`` and write everything to a new ``out_dir``.
 
-    Returns the contents of selection.json, plus "eval" when ``clean_dir`` is given.
+    Ground truth is the PNGs in ``clean_dir``, or ``clean_video`` (the simulator's input) for
+    runs made without PNGs. Returns the contents of selection.json, plus "eval" with either.
     """
     video, out_dir = Path(video), Path(out_dir)
     if k < 1 or min_gap < 1:
@@ -270,6 +281,13 @@ def run_selection(
         raise ValueError(f"video not found: {video}")
     metadata = load_damage_metadata(video)
     clean_files = sorted(Path(clean_dir).glob("*.png")) if clean_dir else []
+    clean_stream: Callable[[], Iterator[np.ndarray]] | None = None
+    if clean_dir:
+        clean_stream = lambda: map(read_png, clean_files)  # noqa: E731
+    elif clean_video:
+        if not metadata or metadata["input_sha256"] != sha256_file(clean_video):
+            raise ValueError(f"{clean_video} is not the input this damaged video was made from")
+        clean_stream = lambda: clean_source_frames(Path(clean_video), metadata)  # noqa: E731
 
     tracker = IoUTracker()
     per_frame, faces = detect_faces(read_frames(video), detector, weights, tracker, gates)
@@ -375,12 +393,12 @@ def run_selection(
     (out_dir / "selection.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     written(out_dir / "selection.json")
 
-    if clean_dir:
-        for path in clean_files:
+    if clean_stream:
+        for path in clean_files if clean_dir else [clean_video]:
             custody.add(path, "input")
-        _, clean_faces = detect_faces(map(read_png, clean_files), detector, weights, gates=gates)
+        _, clean_faces = detect_faces(clean_stream(), detector, weights, gates=gates)
         scores, matched = evaluate(
-            video, clean_files, faces, clean_faces, track,
+            video, clean_stream(), faces, clean_faces, track,
             {(r["index"], r["track_id"]) for r in selected}, track_mode, source_indices)
         scores["dropped_frames_excluded"] = len(dropped)
         (out_dir / "eval.json").write_text(json.dumps(scores, indent=2), encoding="utf-8")
