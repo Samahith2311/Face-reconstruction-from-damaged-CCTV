@@ -254,6 +254,16 @@ The reference is **the same detector run on the clean frames**, not hand labels.
 A selected face outside every clean box counts against precision even if the clean-frame detector
 simply missed the face there.
 
+### Calibrating the false-face checks
+
+```powershell
+python scripts/calibrate_checks.py --video data/raw/<clean clip>.mp4
+```
+
+Uses the clean video only and takes every detection on it to be real. A threshold that rejects at
+most 0.5% of those faces is kept, otherwise it is loosened just enough; none is tightened. It
+prints the false rejection rate before and after and writes nothing.
+
 ### Multi-seed sweep
 
 ```powershell
