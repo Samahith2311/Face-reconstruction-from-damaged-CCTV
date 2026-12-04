@@ -1,0 +1,42 @@
+import csv
+import json
+import runpy
+import sys
+
+import numpy as np
+
+from forensiface.detect.detector import PROJECT_ROOT
+from forensiface.select.quality import DEFAULT_WEIGHTS, load_settings
+
+
+def fake_run(folder, preset, seed):
+    """A run folder where only blockiness (higher is worse) predicts identity similarity."""
+    folder.mkdir()
+    (folder / "selection.json").write_text(json.dumps({"damage": {"preset": preset}}))
+    rng = np.random.default_rng(seed)
+    fields = (*DEFAULT_WEIGHTS, "weighted_sum", "identity_similarity")
+    with open(folder / "matched_faces.csv", "w", newline="") as handle:
+        writer = csv.DictWriter(handle, fields)
+        writer.writeheader()
+        for _ in range(60):
+            row = dict(zip(DEFAULT_WEIGHTS, rng.uniform(size=len(DEFAULT_WEIGHTS))))
+            row["weighted_sum"] = rng.uniform()
+            row["identity_similarity"] = 1 - row["blockiness"] + 0.02 * rng.normal()
+            writer.writerow(row)
+    return str(folder)
+
+
+def test_fit_finds_the_predictive_metric_and_writes_a_loadable_suggestion(
+    tmp_path, monkeypatch, capsys
+):
+    runs = [fake_run(tmp_path / p, p, i) for i, p in enumerate(("medium", "severe"))]
+    out = tmp_path / "configs" / "suggested.yaml"
+    before = dict(DEFAULT_WEIGHTS)
+    monkeypatch.setattr(sys, "argv", ["fit_weights.py", "--runs", *runs, "--out", str(out)])
+    runpy.run_path(str(PROJECT_ROOT / "scripts" / "fit_weights.py"), run_name="__main__")
+
+    weights, _ = load_settings(out)
+    assert weights["blockiness"] > 0.8 and weights["sharpness_raw"] == 0
+    assert all(value >= 0 for value in weights.values())
+    assert "overfit" in out.read_text() and "overfit" in capsys.readouterr().out
+    assert DEFAULT_WEIGHTS == before
