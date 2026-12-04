@@ -97,7 +97,8 @@ pytest
 
 ### Detector
 
-InsightFace SCRFD (`det_10g.onnx` from the `buffalo_l` pack). The first run downloads about
+InsightFace SCRFD (`det_10g.onnx` from the `buffalo_l` pack), plus ArcFace `w600k_r50.onnx` from
+the same pack to embed every detection on its aligned 112x112 crop. The first run downloads about
 280 MB into `models/`, which git ignores. It uses CUDA and falls back to CPU, and prints the
 provider in use. **InsightFace's public models are licensed for non-commercial research only.**
 
@@ -112,13 +113,20 @@ python scripts/select_frames.py --video data/damaged/<run>/damaged.mp4 `
 |---|---|---|
 | `--k` | 8 | frames to select (fewer if not enough qualify) |
 | `--min-gap` | 3 | two selected frames are at least this many source frames apart |
-| `--track` | `longest` | follow the `longest` track, or the one with the highest total `quality` |
+| `--track` | `longest` | follow the `longest` identity, or the one with the highest total `quality` |
 | `--clean-dir` | none | aligned clean PNGs; also writes `eval.json` |
 | `--weights` | see below | `sharpness=0.3,frontalness=0.2,...`; metrics not named keep their value |
 | `--min-det-score` | 0.5 | detection gate threshold |
 | `--min-face-px` | 24 | size gate threshold, face box height in pixels |
 | `--max-corruption` | 0.40 | corrupted face fraction where the corruption gate reaches 0 (above 0.05) |
+| `--min-eye-ratio`, `--max-eye-ratio` | 0.2, 0.7 | landmark check: eye distance / box width |
+| `--max-centre-jump` | 0.5 | motion check: face sizes per frame from the predicted position |
+| `--max-size-change` | 1.5 | motion check: size ratio per frame against the recent median |
+| `--min-track-cosine` | 0.25 | identity check: cosine to the identity's median embedding |
+| `--merge-cosine` | 0.35 | tracks with median embeddings this similar are one person |
 | `--config` | none | YAML or JSON file with the same settings |
+
+In a config file these use underscores, for example `min_track_cosine: 0.3`.
 
 Command-line values override the config file, which overrides the defaults. Weights are not
 renormalised, so a changed set need not sum to 1. Config file:
@@ -142,6 +150,7 @@ max_corruption: 0.4
 | `crops/` | aligned 112x112 (ArcFace template) and 512x512 (FFHQ template) crops, selected only |
 | `contact_sheet.png` | selected 512 crops labelled with frame index, source index and score |
 | `eval.json` | ground-truth comparison, see below |
+| `matched_faces.csv`, `metric_ablation.csv` | per matched face values, and their rank correlations |
 | `custody_log.jsonl` | SHA-256, UTC time, step and role of every input and output file |
 
 `index` is the frame number in the damaged video and in `clean/`; `source_index` is the frame
@@ -149,7 +158,9 @@ number in the original footage. They differ when frames were dropped. Dropped fr
 only if the simulator's `metadata.json` sits next to the video.
 
 Every row has a `decision`: `selected`, `selected_despite_gate`, `gated_out`,
-`too_close_to_selected_source_frame_N`, `ranked_below_top_k`, `not_main_track`, or `no_face`. A `no_face` row has a `reason`:
+`too_close_to_selected_source_frame_N`, `ranked_below_top_k`, `not_main_track`,
+`rejected_false_face`, or `no_face`. A `rejected_false_face` row's `reason` names the failed
+checks. A `no_face` row has a `reason`:
 `frame_dropped`, `black_frame`, `no_detection` or `detector_failed: ...`.
 
 The custody log records what was written. It is not signed or tamper-proof.
@@ -161,13 +172,18 @@ so on) are stored beside them. These are hand-set heuristics, not validated meas
 
 | Metric | Default weight | Meaning |
 |---|---|---|
-| `sharpness` | 0.25 | Laplacian variance of the grayscale face at 112x112, median-filtered, skipping pixels flagged as corrupted; `v / (v + 100)` |
+| `sharpness` | 0.25 | mid-frequency (band-pass) energy of the median-filtered face at 112x112, minus twice the energy expected from the estimated noise, skipping damaged pixels |
 | `frontalness` | 0.20 | from 5-point landmarks: falls with estimated yaw, pitch and roll (2D proxies) |
 | `face_size` | 0.15 | box height / 112, capped at 1 |
 | `det_score` | 0.15 | detector confidence |
 | `exposure` | 0.10 | 1 when mean brightness is 70-180 and gray standard deviation at least 40 |
-| `corruption` | 0.10 | **higher is worse**: fraction of the crop in flat black/gray blocks or long dark lines |
+| `corruption` | 0.10 | **higher is worse**: fraction of the crop in flat black/gray blocks or on thin dark lines |
 | `blockiness` | 0.05 | **higher is worse**: pixel steps on the 8x8 JPEG grid relative to steps inside blocks |
+| `sharpness_raw` | 0 | the earlier sharpness (Laplacian variance), kept for comparison |
+| `embed_norm` | 0 | length of the raw ArcFace vector, `n / (n + 20)` |
+
+`scripts/fit_weights.py` suggests weights fitted to identity similarity and writes them to
+`configs/suggested_weights.yaml`. They are not the defaults.
 
 `weighted_sum` = sum of weight x metric, using `1 - value` for `corruption` and `blockiness`.
 `score` = `weighted_sum` x `gate`, where `gate` is the product of:
@@ -190,15 +206,31 @@ Weights and gate defaults are in `src/forensiface/select/quality.py`.
 
 Known weaknesses:
 
-- The crack heuristic can fire on eyebrows or glasses, and the block heuristic on flat black hair.
-  Through `corruption_gate`, such false positives can now remove a good frame.
-- Gate thresholds are hand-set and have not been tuned on real footage.
-- Sensor noise and cracks that go undetected can still affect `sharpness`.
+- The block heuristic can fire on flat near-black areas (hair, dark backgrounds).
+- The crack detector misses part of the cracked area, and can fire on thin wire glasses or single
+  long hairs. A crack typically covers under 12% of a face, so its gate penalty is mild.
+- `sharpness` was tuned on synthetic images. Very noisy faces can score 0.
+- Gate and check thresholds are hand-set and have not been tuned on real footage.
+
+### False-face rejection
+
+A detection failing any check is `rejected_false_face` and is never selected, not even as a gated
+filler. Each has its own column in `frame_scores.csv`.
+
+| Column | Fails when |
+|---|---|
+| `landmarks_ok` | eyes, nose, mouth are not in order along the face, the eye distance / box width is out of range, or a landmark is outside the box |
+| `temporal_ok` | the box jumps or changes size too fast against the track's recent motion |
+| `identity_ok` | the embedding is unlike the median embedding of its identity |
+
+**Limit:** every check compares a detection with its own track. A false detection that repeats
+consistently, or that forms a one-frame track, passes all three.
 
 ### Tracking
 
-Greedy IoU matching (threshold 0.3), surviving up to 10 missed frames. Overlap is the only cue,
-so fast motion or a long gap starts a new track, and only one track is selected from.
+Greedy IoU matching (threshold 0.3) surviving up to 10 missed frames, then tracks whose median
+embeddings are similar (`merge_cosine`) are merged into one identity, however long the gap. Tracks
+that share a frame are never merged. `track_id` is the identity, `iou_track_id` the unmerged track.
 
 ### Ground-truth evaluation
 
@@ -206,10 +238,30 @@ The reference is **the same detector run on the clean frames**, not hand labels.
 
 | Field | Meaning |
 |---|---|
-| `detection_recall` | of frames with a main-track face when clean, the fraction with a box at IoU >= 0.3 when damaged |
-| `mean_iou` | over those matched frames only, so it is never below 0.3 |
-| `spearman_score_vs_psnr` | rank correlation of quality score with PSNR of the damaged face box against the clean one |
+| `recall_all_clean_faces` | of all faces found when clean, the fraction with an accepted box at IoU >= 0.3 when damaged |
+| `recall_all_clean_faces_raw_detector` | the same, counting rejected detections too |
+| `recall_selected_identity_track` | the same, counting only the identity selected from |
+| `recall_single_clean_track_secondary` | the old definition: only the main unmerged track of the clean video |
+| `precision_selected` | fraction of selected faces with IoU >= 0.3 with a clean-frame face |
+| `precision_all_detections`, `precision_accepted_detections` | the same over all detections, and over those not rejected |
+| `rejected_false_faces`, `rejected_but_matching_clean_box` | rejections, and how many of them overlapped a clean face (probably wrong) |
+| `clean_detections_rejected` | detections the checks would reject on the clean frames |
+| `mean_iou` | over accepted matches only, so it is never below 0.3 |
+| `spearman_score_vs_identity_similarity`, `_ssim`, `_psnr` | rank correlation of the combined score with each target, over all matched detections |
 | `spearman_score_vs_sharpness_ratio` | same, against damaged / clean Laplacian variance (noise raises this ratio) |
+
+A selected face outside every clean box counts against precision even if the clean-frame detector
+simply missed the face there.
+
+### Multi-seed sweep
+
+```powershell
+python scripts/run_sweep.py --video data/raw/<clip>.mp4 --out outputs/sweep/
+```
+
+Runs `medium`, `severe` and `destroyed` over seeds 42-46 and writes `sweep_summary.csv` (mean and
+standard deviation per quantity), `sweep_summary.png` and `metric_ablation.csv`. If all frame PNGs
+would exceed about 3 GB it processes frames in memory (`--frames` overrides this).
 
 **PSNR is confounded by scene brightness** and content: the same damage gives a different PSNR on
 a dark backlit face than on a well lit one. Prefer `identity_similarity` (cosine between the
