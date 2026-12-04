@@ -35,6 +35,7 @@ def main() -> None:
     for name, text in (
         ("min-eye-ratio", "landmark check: eye distance / box width, lower limit (0.2)"),
         ("max-eye-ratio", "landmark check: upper limit (0.7)"),
+        ("max-nose-above-eyes", "landmark check: nose above the eye line, in eye-mouth heights"),
         ("max-centre-jump", "motion check: face sizes per frame (0.5)"),
         ("max-size-change", "motion check: size ratio per frame (1.5)"),
         ("min-track-cosine", "identity check: cosine to the track's median embedding (0.25)"),
@@ -53,6 +54,7 @@ def main() -> None:
             args.config, args.weights, min_det_score=args.min_det_score,
             min_face_px=args.min_face_px, max_corruption=args.max_corruption,
             min_eye_ratio=args.min_eye_ratio, max_eye_ratio=args.max_eye_ratio,
+            max_nose_above_eyes=args.max_nose_above_eyes,
             max_centre_jump=args.max_centre_jump, max_size_change=args.max_size_change,
             min_track_cosine=args.min_track_cosine, merge_cosine=args.merge_cosine,
         )

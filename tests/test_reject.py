@@ -41,6 +41,18 @@ def test_good_landmarks_pass_even_when_the_head_is_tilted():
     assert check_landmarks(BOX, tilted, DEFAULT_GATES)[0]
 
 
+def test_a_nose_above_the_eye_line_is_allowed_up_to_the_threshold():
+    points = ARCFACE_112.copy()
+    eyes, mouth = points[:2, 1].mean(), points[3:5, 1].mean()
+    points[2, 1] = eyes - 0.1 * (mouth - eyes)  # head tilted back
+    allow = {**DEFAULT_GATES, "max_nose_above_eyes": 0.15}
+    strict = {**DEFAULT_GATES, "max_nose_above_eyes": 0.05}
+
+    assert check_landmarks(BOX, points, allow)[0]
+    assert not check_landmarks(BOX, points, strict)[0]
+    assert check_landmarks(BOX, points, allow)[2] == pytest.approx(-0.1, abs=0.01)
+
+
 @pytest.mark.parametrize("points", [
     ARCFACE_112[[0, 1, 3, 2, 4]],  # nose and a mouth corner swapped
     ARCFACE_112 * [1, -1] + [0, 112],  # upside down

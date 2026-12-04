@@ -120,6 +120,7 @@ python scripts/select_frames.py --video data/damaged/<run>/damaged.mp4 `
 | `--min-face-px` | 24 | size gate threshold, face box height in pixels |
 | `--max-corruption` | 0.40 | corrupted face fraction where the corruption gate reaches 0 (above 0.05) |
 | `--min-eye-ratio`, `--max-eye-ratio` | 0.2, 0.7 | landmark check: eye distance / box width |
+| `--max-nose-above-eyes` | 0 | landmark check: how far the nose may sit above the eye line, in eye-to-mouth heights |
 | `--max-centre-jump` | 0.5 | motion check: face sizes per frame from the predicted position |
 | `--max-size-change` | 1.5 | motion check: size ratio per frame against the recent median |
 | `--min-track-cosine` | 0.25 | identity check: cosine to the identity's median embedding |

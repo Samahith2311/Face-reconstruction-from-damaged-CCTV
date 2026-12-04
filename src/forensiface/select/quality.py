@@ -36,6 +36,7 @@ DEFAULT_GATES = {
     "max_corruption": 0.40,
     "min_eye_ratio": 0.2,  # eye distance / box width; frontal is about 0.4
     "max_eye_ratio": 0.7,
+    "max_nose_above_eyes": 0.0,  # in eye-to-mouth heights, for heads tilted far back
     "max_centre_jump": 0.5,  # face sizes per frame, from the predicted position
     "max_size_change": 1.5,  # size ratio per frame against the recent median
     "min_track_cosine": 0.25,

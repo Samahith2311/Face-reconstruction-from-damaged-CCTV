@@ -14,7 +14,7 @@ HISTORY = 5
 MAX_HISTORY_GAP = 11
 CHECK_FIELDS = (
     "landmarks_ok", "temporal_ok", "identity_ok",
-    "eye_bbox_ratio", "centre_jump", "size_change", "track_cosine", "rejected_reason",
+    "eye_bbox_ratio", "nose_height", "centre_jump", "size_change", "track_cosine", "rejected_reason",
 )
 
 
@@ -28,8 +28,12 @@ def median_embedding(faces: list[dict]) -> np.ndarray | None:
     return unit(np.median(vectors, axis=0)) if vectors else None
 
 
-def check_landmarks(bbox, landmarks, gates: dict) -> tuple[bool, float]:
-    """(plausible layout, eye distance / box width). "Above" is measured along the eye line."""
+def check_landmarks(bbox, landmarks, gates: dict) -> tuple[bool, float, float | str]:
+    """(plausible layout, eye distance / box width, nose height).
+
+    Nose height is 0 at the eye line and 1 at the mouth, measured at right angles to the eye line,
+    and "" if the mouth is not below the eyes. A head tilted far back puts it slightly below 0.
+    """
     points = np.asarray(landmarks, dtype=float)
     x1, y1, x2, y2 = bbox
     width, height = max(x2 - x1, 1e-6), max(y2 - y1, 1e-6)
@@ -37,15 +41,16 @@ def check_landmarks(bbox, landmarks, gates: dict) -> tuple[bool, float]:
     ratio = float(np.linalg.norm(eye_vector) / width)
     roll = np.arctan2(eye_vector[1], eye_vector[0])
     down = (points - points[:2].mean(axis=0)) @ np.array([-np.sin(roll), np.cos(roll)])
-    nose, mouth = down[2], down[3:5].mean()
+    mouth = down[3:5].mean()
+    nose = float(down[2] / mouth) if mouth > 0 else ""
     margin = LANDMARK_MARGIN * np.array([width, height])
     inside = np.all(points >= np.array([x1, y1]) - margin) and np.all(
         points <= np.array([x2, y2]) + margin
     )
     # eye_vector[0] <= 0 means upside down or left and right eye swapped
-    ok = (eye_vector[0] > 0 and 0 < nose < mouth and inside
-          and gates["min_eye_ratio"] <= ratio <= gates["max_eye_ratio"])
-    return bool(ok), ratio
+    ok = (eye_vector[0] > 0 and nose != "" and -gates["max_nose_above_eyes"] <= nose < 1
+          and inside and gates["min_eye_ratio"] <= ratio <= gates["max_eye_ratio"])
+    return bool(ok), ratio, nose
 
 
 def _centre_size(face: dict) -> tuple[np.ndarray, float]:
@@ -93,9 +98,10 @@ def run_shape_checks(faces: list[dict], gates: dict) -> None:
     """Landmark and motion checks. Needs only boxes and landmarks."""
     for face in faces:
         box = [face[name] for name in ("x1", "y1", "x2", "y2")]
-        ok, ratio = check_landmarks(box, face["landmarks"], gates)
-        face.update(landmarks_ok=int(ok), eye_bbox_ratio=ratio, temporal_ok=1, centre_jump="",
-                    size_change="", identity_ok=1, track_cosine="", rejected_reason="")
+        ok, ratio, nose = check_landmarks(box, face["landmarks"], gates)
+        face.update(landmarks_ok=int(ok), eye_bbox_ratio=ratio, nose_height=nose, temporal_ok=1,
+                    centre_jump="", size_change="", identity_ok=1, track_cosine="",
+                    rejected_reason="")
     for track in by_track(faces).values():
         check_motion([f for f in track if f["landmarks_ok"]], gates)
 
