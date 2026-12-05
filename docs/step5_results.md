@@ -32,7 +32,7 @@ Rules and map definitions: `docs/step5_prereg.md`, committed before any map was 
 
 ## What it means
 
-- The combined map ranks error better than chance but not well enough: it misses the 0.65 bar in three cells, two of them by under 0.02.
+- The combined map ranks error better than chance but not well enough: it misses the 0.65 bar in three cells, each by under 0.02.
 - `restorer_disagreement` alone scores higher than `combined` in every cell on AUROC (0.668 to 0.727). That is a post-hoc observation: it was not the pre-registered map, and it needs testing on unseen footage before any claim.
 - `support_count` and `fusion_std` are close to chance (AUROC 0.52 to 0.60). One likely reason, not tested: in 15 of 19 runs they describe a fusion that was thrown away, not the anchor that was output.
 - Spearman correlations are weak (at most 0.30 in size).
