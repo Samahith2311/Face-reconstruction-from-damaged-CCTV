@@ -16,3 +16,4 @@ models/*
 *.onnx
 
 outputs/
+third_party/
