@@ -40,8 +40,10 @@ from forensiface.utils.custody import CustodyLog, sha256_file
 from forensiface.utils.io import read_frames, save_png
 
 EVAL_IOU_THRESHOLD = 0.3
-# what a good quality score should predict, measured against the clean frame
-TARGETS = ("identity_similarity", "ssim", "psnr")
+# what a good quality score should predict, measured against the clean frame. The first is the
+# primary one: its network (glintr100) took no part in selection. identity_similarity uses the
+# selector's own ArcFace, so it is circular for embed_norm and the identity check.
+TARGETS = ("identity_similarity_glintr100", "identity_similarity", "ssim", "psnr")
 MATCHED_FIELDS = (
     "source_index", "index", "track_id", "rejected_reason", "iou", *DEFAULT_WEIGHTS,
     "weighted_sum", "gate", "score", *TARGETS,
@@ -113,6 +115,7 @@ def evaluate(
     selected_track: int | None,
     selected: set[tuple[int, int]] = frozenset(),
     source_indices: list[int] | None = None,
+    embedder: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None,
 ) -> tuple[dict, list[dict]]:
     """Compare damaged-frame detections and scores with the aligned clean frames.
 
@@ -169,11 +172,16 @@ def evaluate(
             gray = [cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) for image in (crop, original)]
             ratios.append(laplacian_variance(gray[0]) / (laplacian_variance(gray[1]) + 1e-9))
             same = face["embedding"] is not None and reference["embedding"] is not None
+            second = None
+            if embedder is not None:
+                second = float(unit(embedder(damaged, face["landmarks"]))
+                               @ unit(embedder(clean, reference["landmarks"])))
             matched.append({
                 **face,
                 "source_index": index if source_indices is None else source_indices[index],
                 "iou": overlap,
                 # each crop is aligned by its own detection's landmarks, as a user would get it
+                "identity_similarity_glintr100": second,
                 "identity_similarity":
                     float(unit(face["embedding"]) @ unit(reference["embedding"])) if same else None,
                 "ssim": float(structural_similarity(gray[1], gray[0], data_range=255))
@@ -215,6 +223,7 @@ def evaluate(
         "rejected_but_matching_clean_box": sum(map(real, rejected)),
         "clean_detections_rejected": sum(bool(f["rejected_reason"]) for f in clean_faces),
         "mean_iou": float(np.mean(ious)) if ious else None,
+        "mean_identity_similarity_glintr100": mean("identity_similarity_glintr100"),
         "mean_identity_similarity": mean("identity_similarity"),
         "mean_ssim": mean("ssim"),
         "mean_face_psnr_db": mean("psnr"),
@@ -278,11 +287,13 @@ def run_selection(
     gates: dict = DEFAULT_GATES,
     config_file: Path | str | None = None,
     clean_video: Path | str | None = None,
+    eval_embedder=None,
 ) -> dict:
     """Select the best frames of ``video`` and write everything to a new ``out_dir``.
 
     Ground truth is the PNGs in ``clean_dir``, or ``clean_video`` (the simulator's input) for
     runs made without PNGs. Returns the contents of selection.json, plus "eval" with either.
+    ``eval_embedder`` (see detector.EvalEmbedder) is used by the evaluation only.
     """
     video, out_dir = Path(video), Path(out_dir)
     if k < 1 or min_gap < 1:
@@ -416,10 +427,15 @@ def run_selection(
     if clean_stream:
         for path in clean_files if clean_dir else [clean_video]:
             custody.add(path, "input")
+        model_path = getattr(eval_embedder, "path", None)
+        if model_path:
+            custody.add(model_path, "model")
         _, clean_faces = detect_faces(clean_stream(), detector, weights, gates=gates)
         scores, matched = evaluate(
             video, clean_stream(), faces, clean_faces, track,
-            {(r["index"], r["track_id"]) for r in selected}, source_indices)
+            {(r["index"], r["track_id"]) for r in selected}, source_indices, eval_embedder)
+        scores["eval_model"] = model_path and model_path.name
+        scores["eval_model_sha256"] = model_path and sha256_file(model_path)
         scores["dropped_frames_excluded"] = len(dropped)
         scores["abstained"] = int(abstained)
         (out_dir / "eval.json").write_text(json.dumps(scores, indent=2), encoding="utf-8")

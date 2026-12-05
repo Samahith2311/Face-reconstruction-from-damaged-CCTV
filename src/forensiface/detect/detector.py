@@ -13,6 +13,8 @@ import numpy as np
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 MODEL_PACK = "buffalo_l"
 _CPU = "CPUExecutionProvider"
+# a second recognition network, to judge results with one that took no part in selecting
+EVAL_MODEL_PATH = PROJECT_ROOT / "models" / "antelopev2" / "glintr100.onnx"
 
 
 @dataclass
@@ -76,3 +78,30 @@ class FaceDetector:
             "model_path": str(self.model_path),
             "recognition_model_path": str(self.recognition_path),
         }
+
+
+class EvalEmbedder:
+    """glintr100 (ResNet100, Glint360K). For evaluation only: nothing is selected with it.
+
+    A different network and training set from the selector's w600k_r50, but not fully independent:
+    same publisher, same family of losses, same 5-point alignment, overlapping kinds of data.
+    """
+
+    def __init__(self, path: Path = EVAL_MODEL_PATH, use_gpu: bool = True):
+        if not Path(path).is_file():
+            raise FileNotFoundError(
+                2, "evaluation model missing; run python scripts/fetch_eval_model.py", str(path))
+        import torch  # noqa: F401  (first: loads the CUDA/cuDNN DLLs onnxruntime-gpu needs)
+        from insightface.model_zoo import get_model
+
+        self.path = Path(path)
+        self._model = get_model(
+            str(path), providers=["CUDAExecutionProvider", _CPU] if use_gpu else [_CPU])
+        self._model.prepare(ctx_id=0)
+
+    def __call__(self, frame: np.ndarray, landmarks: np.ndarray) -> np.ndarray:
+        """Raw embedding of the face at these landmarks, aligned as the selector's model is."""
+        from insightface.utils import face_align
+
+        crop = face_align.norm_crop(frame, landmark=np.asarray(landmarks), image_size=112)
+        return np.asarray(self._model.get_feat(crop), dtype=float).ravel()

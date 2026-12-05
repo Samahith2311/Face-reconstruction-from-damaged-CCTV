@@ -1,13 +1,15 @@
 import csv
 import json
 
+import cv2
 import numpy as np
 import pytest
 from fakes import fake_embedding
 
 from forensiface.damage.simulator import CCTVDamageSimulator, damage_video
-from forensiface.detect.detector import PROJECT_ROOT, Detection
+from forensiface.detect.detector import EVAL_MODEL_PATH, PROJECT_ROOT, Detection
 from forensiface.select.pipeline import run_selection
+from forensiface.select.reject import unit
 from forensiface.select.selector import build_rows, detect_faces, main_track, pick_best
 from forensiface.utils.align import ARCFACE_112
 from forensiface.utils.custody import sha256_file
@@ -289,3 +291,38 @@ def test_selection_json_records_gating_and_settings(damaged_run, tmp_path):
     assert {"weighted_sum", "corruption_gate", "det_gate", "size_gate", "gate", "score"} <= set(header)
     log = [json.loads(line) for line in (out / "custody_log.jsonl").read_text().splitlines()]
     assert str(config_file.resolve()) in [entry["path"] for entry in log]
+
+def test_the_second_model_is_reported_beside_the_first_and_never_changes_selection(
+        damaged_run, tmp_path):
+    def brightness_embedder(frame, landmarks):  # differs between the damaged and the clean frame
+        return np.array([frame.mean(), frame.std(), 100.0])
+
+    brightness_embedder.path = None
+    plain = run_selection(damaged_run / "damaged.mp4", tmp_path / "a", FakeDetector(),
+                          clean_dir=damaged_run / "clean")
+    judged = run_selection(damaged_run / "damaged.mp4", tmp_path / "b", FakeDetector(),
+                           clean_dir=damaged_run / "clean", eval_embedder=brightness_embedder)
+
+    assert judged["selected"] == plain["selected"]
+    assert plain["eval"]["mean_identity_similarity_glintr100"] is None
+    assert 0 < judged["eval"]["mean_identity_similarity_glintr100"] < 1
+    assert judged["eval"]["mean_identity_similarity"] == pytest.approx(1)
+    table = list(csv.DictReader((tmp_path / "b" / "metric_ablation.csv").open()))
+    assert table[0]["target"] == "identity_similarity_glintr100" and table[0]["spearman"] != ""
+
+
+@pytest.mark.skipif(not EVAL_MODEL_PATH.is_file(), reason="needs glintr100 (fetch_eval_model.py)")
+def test_glintr100_recognises_the_same_face_and_is_not_the_selectors_model():
+    from skimage import data
+
+    from forensiface.detect.detector import EvalEmbedder, FaceDetector
+
+    image_bgr = data.astronaut()[:, :, ::-1].copy()
+    found = FaceDetector().detect(image_bgr)[0]
+    embedder = EvalEmbedder()
+    sharp = embedder(image_bgr, found.landmarks)
+    softened = embedder(cv2.GaussianBlur(image_bgr, (0, 0), 1), found.landmarks)
+
+    assert sharp.shape == (512,)
+    assert unit(sharp) @ unit(softened) > 0.6
+    assert abs(unit(sharp) @ unit(found.embedding)) < 0.5  # a different embedding space

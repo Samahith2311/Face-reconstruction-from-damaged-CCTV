@@ -50,7 +50,7 @@ def main() -> None:
     args = parser.parse_args()
 
     # imported late so --help stays quick
-    from forensiface.detect.detector import FaceDetector
+    from forensiface.detect.detector import EVAL_MODEL_PATH, EvalEmbedder, FaceDetector
     from forensiface.select.pipeline import run_selection
     from forensiface.select.quality import load_settings
 
@@ -66,9 +66,15 @@ def main() -> None:
             min_evidence_score=args.min_evidence_score,
             min_reliable_frames=args.min_reliable_frames,
         )
+        embedder = None
+        if args.clean_dir and EVAL_MODEL_PATH.is_file():
+            embedder = EvalEmbedder()
+        elif args.clean_dir:
+            print("note: no glintr100, so identity is judged by the selector's own model only; "
+                  "see scripts/fetch_eval_model.py", file=sys.stderr)
         result = run_selection(args.video, args.out, FaceDetector(), args.k, args.min_gap,
                                args.track, args.clean_dir, weights=weights, gates=gates,
-                               config_file=args.config)
+                               config_file=args.config, eval_embedder=embedder)
     except FileExistsError as error:
         sys.exit(f"error: {error.filename} already exists; delete it or pick another --out")
     except (ValueError, OSError) as error:

@@ -34,6 +34,7 @@ def test_ground_truth_from_the_source_video_matches_the_png_route(tmp_path):
 
 def test_sweep_aggregates_seeds_without_writing_all_frames(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr("forensiface.detect.detector.FaceDetector", FakeDetector)
+    monkeypatch.setattr("forensiface.detect.detector.EvalEmbedder", lambda: None)
     script, out = str(PROJECT_ROOT / "scripts" / "run_sweep.py"), tmp_path / "sweep"
     children = []
 

@@ -36,7 +36,8 @@ QUANTITIES = (
     "recall_selected_identity_track", "recall_single_clean_track_secondary",
     "precision_selected", "selected_count", "precision_all_detections",
     "precision_accepted_detections", "detections", "rejected_false_faces",
-    "rejected_but_matching_clean_box", "mean_iou", "mean_identity_similarity", "mean_ssim",
+    "rejected_but_matching_clean_box", "mean_iou", "mean_identity_similarity_glintr100",
+    "mean_identity_similarity", "mean_ssim",
     "mean_face_psnr_db", "correlation_n", "abstained",
 )
 # chart panels: title, quantity, lowest value of the axis (the highest is 1)
@@ -44,7 +45,8 @@ PANELS = (
     ("recall, all clean faces", "recall_all_clean_faces", 0),
     ("precision of selected frames", "precision_selected", 0),
     ("mean IoU", "mean_iou", 0),
-    ("Spearman: combined score vs identity", "spearman:combined_score:identity_similarity", -1),
+    ("Spearman: score vs identity (glintr100)",
+     "spearman:combined_score:identity_similarity_glintr100", -1),
 )
 
 
@@ -170,7 +172,7 @@ def run_one(video: Path, out: Path, damaged_root: str, preset: str, seed: int, k
             save_frames: bool) -> None:
     """Damage, select and evaluate one preset and seed. run_done.json is written last."""
     # imported late so --help and the parent process stay light
-    from forensiface.detect.detector import FaceDetector
+    from forensiface.detect.detector import EvalEmbedder, FaceDetector
     from forensiface.select.pipeline import run_selection
 
     start = time.perf_counter()
@@ -180,7 +182,8 @@ def run_one(video: Path, out: Path, damaged_root: str, preset: str, seed: int, k
     run_out = out / run_dir.name
     truth = {"clean_dir": run_dir / "clean"} if save_frames else {"clean_video": video}
     result = run_selection(
-        run_dir / metadata["output_file"], run_out, FaceDetector(), k, **truth)
+        run_dir / metadata["output_file"], run_out, FaceDetector(), k,
+        eval_embedder=EvalEmbedder(), **truth)
     if not save_frames:
         save_selected_frames(run_dir, video, result, run_out)
     with open(run_out / "metric_ablation.csv", encoding="utf-8") as handle:

@@ -28,6 +28,19 @@ after any reinstall. `pip check` will then report `onnxruntime` as missing; that
 
 If PowerShell blocks activation, run `Set-ExecutionPolicy -Scope Process RemoteSigned` first.
 
+## Evaluation model
+
+```powershell
+python scripts/fetch_eval_model.py
+```
+
+Downloads `glintr100.onnx` (ResNet100 trained on Glint360K, 260,665,334 bytes) from InsightFace's
+`antelopev2` release into `models/antelopev2/`, checks its SHA-256
+(`4ab1d6435d639628a6f3e5008dd4f929edf4c4124b1a7169e1048f9fef534cdf`) and prints URL, size and
+hash. It is used only to evaluate. **InsightFace's code is MIT; its pretrained models are licensed
+for non-commercial research only.** Never commit the file. `run_sweep.py` requires it;
+`select_frames.py` runs without it and then reports the selector's own model only.
+
 ## GPU check
 
 ```powershell
@@ -203,7 +216,7 @@ runs lower JPEG quality gave both more blockiness and higher SSIM. A penalty who
 the order of the damage cannot be used. `scripts/experiment_blockiness.py` repeats the experiment.
 The other default weights are unchanged, so they now sum to 0.95.
 
-`scripts/fit_weights.py` suggests weights fitted to identity similarity and writes them to
+`scripts/fit_weights.py` suggests weights fitted to glintr100 identity similarity and writes them to
 `configs/suggested_weights.yaml`. They are not the defaults.
 
 `weighted_sum` = sum of weight x metric, using `1 - value` for `corruption` and `blockiness`.
@@ -274,7 +287,7 @@ The reference is **the same detector run on the clean frames**, not hand labels.
 | `rejected_false_faces`, `rejected_but_matching_clean_box` | rejections, and how many of them overlapped a clean face (probably wrong) |
 | `clean_detections_rejected` | detections the checks would reject on the clean frames |
 | `mean_iou` | over accepted matches only, so it is never below 0.3 |
-| `spearman_score_vs_identity_similarity`, `_ssim`, `_psnr` | rank correlation of the combined score with each target, over all matched detections |
+| `spearman_score_vs_identity_similarity_glintr100`, `_identity_similarity`, `_ssim`, `_psnr` | rank correlation of the combined score with each target, over all matched detections |
 | `spearman_score_vs_sharpness_ratio` | same, against damaged / clean Laplacian variance (noise raises this ratio) |
 
 A selected face outside every clean box counts against precision even if the clean-frame detector
@@ -320,12 +333,13 @@ Every preset and seed runs in its own process, one at a time. Peak RAM, peak com
 memory is not counted) and run time are recorded per run. Pointing `--out` at an existing sweep
 extends it: finished runs (`run_done.json`) are reused, half-finished folders are refused.
 
-**PSNR is confounded by scene brightness** and content: the same damage gives a different PSNR on
-a dark backlit face than on a well lit one. Prefer `identity_similarity` (cosine between the
-ArcFace embeddings of the damaged and the clean face) when judging a quality metric, and note that
-`embed_norm` comes from the same network as that target, so its correlation flatters it.
-`metric_ablation.csv` lists the Spearman correlation of every metric and of the combined score
-against identity similarity, SSIM and PSNR; `matched_faces.csv` holds the underlying values.
+**Identity similarity is reported by two models.** `identity_similarity_glintr100` is the primary
+target: glintr100 takes no part in selection. `identity_similarity` uses the selector's own ArcFace
+(w600k_r50), the same network as `embed_norm` and the identity check, so it is circular for them.
+The two are not fully independent either: same publisher, same family of losses, same 5-point
+alignment from the same detector. **PSNR is confounded by scene brightness** and content, and SSIM
+rises when compression removes noise. `metric_ablation.csv` lists the Spearman correlation of every
+metric and of the combined score against all four targets; `matched_faces.csv` holds the values.
 
 Dropped frames have no clean counterpart and are excluded; `dropped_frames_excluded` counts them.
 Neighbouring frames are not independent samples, so treat the correlations as descriptive.
