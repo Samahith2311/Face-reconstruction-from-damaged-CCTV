@@ -6,12 +6,13 @@ Resume: "read PROGRESS.md and continue". Work in `C:/forensiface` only. Never pu
 - Setup: baseline `pytest -q` 165 passed; selector-v1 diff empty.
 - Phase 1: iteration 1 run (19 runs), H1' H2' H4 PASS (15/19 fallback), iteration 2 not used,
   tag `fusion-v1`. Details: `docs/step4b_variants.md`.
+- Phase 2: H5 FAIL (1/4), H6 PASS, tag `confidence-v0`. Details: `docs/step5_results.md`.
 
 ## In progress
-- Phase 2 (confidence map): code drafted, prereg to commit, then run.
+- Phase 3 (tooling): final_test.py, make_paper_tables.py, DATA_AND_ETHICS.md.
 
 ## Next
-- Phase 2, Phase 3, REPORT.md.
+- REPORT.md.
 
 ## Problems / assumptions
 - Session started in the stale clone `C:\projectt\forensiface` (`rev-parse` there prints that).

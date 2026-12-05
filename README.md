@@ -603,3 +603,24 @@ python scripts/run_fusion_v1.py --run outputs/step4_k16/clip1/<run> --clip clip1
 python scripts/summarize_step4b.py --runs (gi outputs/step4b/it1/clip*) --v0 outputs/step4 `
     --out outputs/step4b/it1_summary
 ```
+
+## Step 5: evidence / confidence map - H5 fails, H6 passes
+
+Per-pixel maps from `src/forensiface/confidence/`: frames supporting the pixel, their spread, the
+disagreement between GFPGAN and CodeFormer, and the equal-weight rank average of the three.
+Pre-registered in `docs/step5_prereg.md`, results in `docs/step5_results.md`.
+
+- H5 (combined map finds the 20% worst pixels, AUROC >= 0.65): **FAIL**, 1 of 4 cells
+  (0.645, 0.639, 0.632, 0.667).
+- H6 (the 50% most confident pixels have lower error than all): **PASS**, 4 of 4 cells.
+
+The overlay (observed / inferred) is a weak hint, not a guarantee that a pixel is right.
+
+```powershell
+python scripts/run_confidence.py --run outputs/step4_k16/clip1/<run> `
+    --fusion outputs/step4b/it1/clip1_severe_seed42 `
+    --baselines outputs/step4/clip1_severe_seed42/baselines `
+    --out outputs/step5/runs/clip1_severe_seed42
+python scripts/summarize_step5.py --runs (gi outputs/step5/runs/clip*) --out outputs/step5/summary
+```
+
