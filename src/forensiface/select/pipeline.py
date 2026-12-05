@@ -120,6 +120,8 @@ def evaluate(
     face counts for recall, whatever its track. Rejected faces never count as found.
     ``selected`` holds (frame index, track id) of the selected faces.
 
+    Also sets "matches_clean" on every damaged face: 1 if it overlaps a clean face.
+
     Returns the summary and one record per clean face that any damaged detection matched,
     rejected or not, so that correlations do not depend on the rejection settings.
     """
@@ -191,6 +193,8 @@ def evaluate(
     def precision(faces: list[dict]) -> float | None:
         return sum(map(real, faces)) / len(faces) if faces else None
 
+    for face in damaged_faces:
+        face["matches_clean"] = int(real(face))
     chosen = [f for f in damaged_faces if (f["index"], f["track_id"]) in selected]
     rejected = [f for f in damaged_faces if f["rejected_reason"]]
     summary = {
@@ -338,10 +342,6 @@ def run_selection(
 
     _write_csv(out_dir / "frame_scores.csv", ROW_FIELDS, rows)
     written(out_dir / "frame_scores.csv")
-    face_rows = [{**face, "source_index": source_indices[face["index"]]} for face in faces]
-    _write_csv(out_dir / "faces.csv", ("source_index", "index", *FACE_FIELDS), face_rows)
-    written(out_dir / "faces.csv")
-
     crops_dir = out_dir / "crops"
     crops_dir.mkdir()
     wanted = {row["index"]: row for row in selected}
@@ -431,4 +431,9 @@ def run_selection(
                    ablation(matched, damage.get("preset"), damage.get("seed")))
         written(out_dir / "metric_ablation.csv")
         result["eval"] = scores
+    # after the evaluation, which labels each face; "matches_clean" is empty without ground truth
+    face_rows = [{**face, "source_index": source_indices[face["index"]]} for face in faces]
+    _write_csv(out_dir / "faces.csv", ("source_index", "index", *FACE_FIELDS, "matches_clean"),
+               face_rows)
+    written(out_dir / "faces.csv")
     return result

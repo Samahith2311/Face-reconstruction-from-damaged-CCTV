@@ -5,11 +5,19 @@
 Every detection on the clean video is taken to be a real face. Rule, fixed in advance: a threshold
 that rejects at most --per-threshold of those faces is kept; otherwise it is loosened just far
 enough. It is never tightened. Nothing is written; edit the defaults or pass a --config file.
+
+    python scripts/calibrate_checks.py --identity-runs outputs/<medium run>/ outputs/<severe run>/
+
+The identity threshold alone is set from evaluated damaged runs instead: the 1st percentile of the
+cosine among REAL faces, those with IoU >= 0.3 against a clean-frame face. This uses ground-truth
+labels, so it only calibrates; check it on footage that was not used here.
 """
 
 import argparse
+import csv
 import sys
 from collections import Counter
+from pathlib import Path
 
 import numpy as np
 
@@ -71,13 +79,59 @@ def calibrate(faces: list[dict], gates: dict, per_threshold: float) -> dict:
     return chosen
 
 
+def run_cosines(run: Path) -> tuple[list[float], list[float]]:
+    """(real, false) track cosines of one evaluated run, by its "matches_clean" label."""
+    real, false = [], []
+    with open(run / "faces.csv", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            if not row.get("matches_clean"):
+                raise ValueError(f"{run}: faces.csv has no ground-truth labels")
+            if row["track_cosine"]:
+                (real if int(row["matches_clean"]) else false).append(float(row["track_cosine"]))
+    return real, false
+
+
+def identity_threshold(runs: list[Path], percentile: float = 1.0) -> dict:
+    """The threshold, and how many real and false faces it and the current one would reject."""
+    cosines = [run_cosines(run) for run in runs]
+    real = [v for r, _ in cosines for v in r]
+    if not real:
+        raise ValueError("no real face with a cosine in these runs")
+    false = [v for _, f in cosines for v in f]
+    # rounded down, so rounding never rejects one more
+    threshold = float(np.floor(np.percentile(real, percentile) * 1000) / 1000)
+    return {
+        "real": len(real), "false": len(false), "threshold": threshold,
+        "rejected": {
+            name: (sum(v < limit for v in real), sum(v < limit for v in false))
+            for name, limit in (("current", DEFAULT_GATES["min_track_cosine"]),
+                                ("calibrated", threshold))
+        },
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--video", required=True, help="clean video, never a damaged one")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--video", help="clean video, never a damaged one")
+    source.add_argument("--identity-runs", nargs="+", type=Path,
+                        help="evaluated damaged runs, for the identity threshold only")
     parser.add_argument("--per-threshold", type=float, default=0.005)
     args = parser.parse_args()
+
+    if args.identity_runs:
+        try:
+            result = identity_threshold(args.identity_runs)
+        except (ValueError, OSError) as error:
+            sys.exit(f"error: {error}")
+        print(f"real faces {result['real']}, false faces {result['false']}")
+        print(f"min_track_cosine, 1st percentile of real faces: {result['threshold']}"
+              f"   (current {DEFAULT_GATES['min_track_cosine']})")
+        for name, (real, false) in result["rejected"].items():
+            print(f"{name}: rejects {real} real and {false} false faces")
+        return
 
     # imported late so --help stays quick
     from forensiface.detect.detector import FaceDetector

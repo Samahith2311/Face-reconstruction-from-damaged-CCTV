@@ -150,7 +150,7 @@ max_corruption: 0.4
 | Output | Content |
 |---|---|
 | `frame_scores.csv` | one row per source frame: face, track, box, every metric, `weighted_sum`, each gate, score, decision, reason |
-| `faces.csv` | one row per detected face, including faces outside the main track |
+| `faces.csv` | one row per detected face, including faces outside the main track; with ground truth, `matches_clean` is 1 for a face with IoU >= 0.3 on a clean-frame face |
 | `selection.json` | selected frames, config, weights, gate thresholds, gating summary, metric constants, detector, provider, versions |
 | `crops/` | aligned 112x112 (ArcFace template) and 512x512 (FFHQ template) crops, selected only |
 | `contact_sheet.png` | selected 512 crops labelled with frame index, source index and score |

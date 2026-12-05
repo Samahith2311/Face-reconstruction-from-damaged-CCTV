@@ -1,6 +1,7 @@
 import runpy
 
 import numpy as np
+import pytest
 from test_reject import face, run
 
 from forensiface.detect.detector import PROJECT_ROOT
@@ -24,3 +25,16 @@ def test_only_a_threshold_that_rejects_clean_faces_is_loosened():
     assert np.isclose(chosen.pop("max_nose_above_eyes"), 0.11, atol=0.011)
     assert chosen == {name: strict[name] for name in chosen}
     assert not any(f["rejected_reason"] for f in faces)
+
+
+def test_identity_threshold_is_the_first_percentile_of_real_faces_only(tmp_path):
+    cosines = [i / 200 + 0.1 for i in range(101)]  # real faces, 0.1 to 0.6
+    rows = [f"{c},1" for c in cosines]
+    rows += ["0.01,0", ",1"]  # a false face, and one without a cosine
+    (tmp_path / "faces.csv").write_text("\n".join(["track_cosine,matches_clean", *rows]))
+
+    result = SCRIPT["identity_threshold"]([tmp_path])
+
+    assert (result["real"], result["false"]) == (101, 1)
+    assert result["threshold"] == pytest.approx(0.105, abs=0.0011)
+    assert result["rejected"]["calibrated"] == (1, 1)
