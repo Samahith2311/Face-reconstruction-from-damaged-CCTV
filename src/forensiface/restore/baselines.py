@@ -35,8 +35,6 @@ FIELDS = (
     "clip", "preset", "seed", "index", "source_index", "method", *METRICS,
     "face_found", "reference_found", "sharpness", "reference_sharpness",
 )
-# a face filling a 512 crop is found more reliably with a border around it
-DETECT_PAD = 128
 # a restored face at least as sharp as the reference but this unlike it looks convincing and is
 # wrong; the limit is a judgement, not calibrated
 WRONG_IDENTITY_BELOW = 0.3
@@ -108,12 +106,12 @@ def clean_reference(frame: np.ndarray, damaged_box: list[float], detector) -> np
 
 def identify(crop: np.ndarray, detector, embedder) -> dict | None:
     """Both models' embeddings of the largest face in a 512 crop, None if no face is found."""
-    padded = cv2.copyMakeBorder(crop, *[DETECT_PAD] * 4, cv2.BORDER_CONSTANT)
-    found = detector.detect(padded)
+    # on the crop as it is: adding a border made the detector miss more of the damaged faces
+    found = detector.detect(crop)
     if not found:
         return None
     face = max(found, key=lambda d: (d.bbox[2] - d.bbox[0]) * (d.bbox[3] - d.bbox[1]))
-    return {"identity_glintr100": embedder(padded, face.landmarks),
+    return {"identity_glintr100": embedder(crop, face.landmarks),
             "identity_w600k": face.embedding}
 
 
@@ -245,7 +243,7 @@ def run_baselines(
         "clip": clip, **record, "run": str(run), "frames": len(faces),
         "methods": {name: {**values, **costs.get(name, {})}
                     for name, values in summarise(rows).items()},
-        "wrong_identity_below": WRONG_IDENTITY_BELOW, "detect_pad": DETECT_PAD,
+        "wrong_identity_below": WRONG_IDENTITY_BELOW,
         "model_sha256": {Path(p).name: sha256_file(p) for p in model_files},
     }
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
