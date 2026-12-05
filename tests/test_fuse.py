@@ -1,4 +1,5 @@
 import csv
+import runpy
 
 import cv2
 import numpy as np
@@ -187,3 +188,47 @@ def test_template_embeddings_from_ffhq_points_match_the_detectors():
     from_crop = EvalEmbedder(W600K)(crop, FFHQ_512)
 
     assert unit(from_crop) @ unit(found.embedding) > 0.9
+
+
+SUMMARY = runpy.run_path(str(PROJECT_ROOT / "scripts" / "summarize_step4.py"))
+
+
+def fake_step4_runs(fused_by_k, baseline=0.5, lpips_fused=0.4):
+    runs = []
+    for clip, preset in SUMMARY["CELLS"]:
+        rows = {}
+        for method in SUMMARY["SINGLES"]:
+            rows[method, 0] = {"identity_glintr100": str(baseline), "identity_w600k": "0.5",
+                               "lpips": "0.3"}
+        for k, value in zip((1, 2, 4, 8, 16), fused_by_k):
+            rows["fused_only", k] = {"identity_glintr100": str(value), "identity_w600k": "0.6",
+                                     "lpips": str(lpips_fused)}
+        runs.append({"clip": clip, "preset": preset, "seed": 42, "reference": True, "rows": rows})
+    return runs
+
+
+def verdict(runs, criterion):
+    return next(r["verdict"] for r in SUMMARY["hypotheses"](runs)
+                if (r["criterion"], r["cell"]) == (criterion, "ALL"))
+
+
+def test_preregistered_rules():
+    good = fake_step4_runs((0.55, 0.6, 0.65, 0.7, 0.75))
+    flat = fake_step4_runs((0.55, 0.6, 0.6, 0.7, 0.75))  # one step does not rise
+    low = fake_step4_runs((0.1, 0.2, 0.3, 0.4, 0.45), lpips_fused=0.2)
+
+    assert (verdict(good, "H1"), verdict(good, "H2"), verdict(good, "H3")) == (
+        "PASS", "PASS", "PASS")
+    assert verdict(flat, "H2") == "FAIL"
+    assert (verdict(low, "H1"), verdict(low, "H3")) == ("FAIL", "FAIL")
+    good[2]["rows"]["fused_only", 16]["identity_glintr100"] = "0.4"  # one cell is enough to fail
+    assert verdict(good, "H1") == "FAIL"
+
+
+def test_no_face_counts_as_zero_in_the_rules():
+    runs = fake_step4_runs((0.55, 0.6, 0.65, 0.7, 0.75))
+    runs[0]["rows"]["fused_only", 16]["identity_glintr100"] = "nan"
+
+    assert SUMMARY["differences"](runs[:1]) == [pytest.approx(-0.5)]
+    assert verdict(runs, "H1") == "FAIL"
+    assert len(SUMMARY["worse_than_single"](runs)) == 1
