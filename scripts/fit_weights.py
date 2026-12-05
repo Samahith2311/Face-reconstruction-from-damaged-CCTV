@@ -21,8 +21,8 @@ from scipy.optimize import nnls
 from forensiface.select.pipeline import spearman
 from forensiface.select.quality import DEFAULT_WEIGHTS, HIGHER_IS_WORSE
 
-# sharpness_raw is the old metric, kept for comparison only
-FITTED = tuple(name for name in DEFAULT_WEIGHTS if name != "sharpness_raw")
+# sharpness_raw is the old metric; blockiness is not a usable penalty (see quality.py)
+FITTED = tuple(n for n in DEFAULT_WEIGHTS if n not in ("sharpness_raw", "blockiness"))
 WARNING = (
     "Fitted on ONE video of one person. It may be badly overfit: leaving out a preset still leaves\n"
     "the same face, poses and lighting in the training data. A suggestion, not a validated result."

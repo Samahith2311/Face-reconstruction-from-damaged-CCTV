@@ -191,9 +191,16 @@ so on) are stored beside them. These are hand-set heuristics, not validated meas
 | `det_score` | 0.15 | detector confidence |
 | `exposure` | 0.10 | 1 when mean brightness is 70-180 and gray standard deviation at least 40 |
 | `corruption` | 0.10 | **higher is worse**: fraction of the crop in flat black/gray blocks or on thin dark lines |
-| `blockiness` | 0.05 | **higher is worse**: pixel steps on the 8x8 JPEG grid relative to steps inside blocks |
+| `blockiness` | 0 | pixel steps on the 8x8 JPEG grid relative to steps inside blocks; recorded, not scored (see below) |
 | `sharpness_raw` | 0 | the earlier sharpness (Laplacian variance), kept for comparison |
 | `embed_norm` | 0 | length of the raw ArcFace vector, `n / (n + 20)` |
+
+**Why blockiness is not scored.** It measures JPEG blocking correctly: with JPEG alone, more
+blockiness goes with lower SSIM (median within-crop Spearman -0.91). After noise, a stronger JPEG
+also removes the noise, so the same measurement rises together with SSIM (+0.98). In the seed 42
+runs lower JPEG quality gave both more blockiness and higher SSIM. A penalty whose sign depends on
+the order of the damage cannot be used. `scripts/experiment_blockiness.py` repeats the experiment.
+The other default weights are unchanged, so they now sum to 0.95.
 
 `scripts/fit_weights.py` suggests weights fitted to identity similarity and writes them to
 `configs/suggested_weights.yaml`. They are not the defaults.

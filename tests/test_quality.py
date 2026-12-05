@@ -175,7 +175,10 @@ def test_score_is_weighted_sum_and_keeps_every_metric_separate():
     result = metrics(textured())
     assert set(DEFAULT_WEIGHTS) <= set(result)
     assert all(0 <= result[name] <= 1 for name in DEFAULT_WEIGHTS)
-    assert sum(DEFAULT_WEIGHTS.values()) == pytest.approx(1)
+    assert sum(DEFAULT_WEIGHTS.values()) == pytest.approx(0.95)
+    # recorded, never scored: its sign depends on whether noise came before compression
+    assert combined_score({**result, "blockiness": 0.0}) == combined_score(
+        {**result, "blockiness": 1.0})
     assert combined_score(result, {"corruption": 1.0}) == pytest.approx(1 - result["corruption"])
     assert combined_score(result, {"sharpness": 2.0}) == pytest.approx(2 * result["sharpness"])
     with pytest.raises(ValueError):

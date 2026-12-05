@@ -20,8 +20,10 @@ DEFAULT_WEIGHTS = {
     "frontalness": 0.20,
     "exposure": 0.10,
     "corruption": 0.10,
-    "blockiness": 0.05,
     # recorded for comparison; weight 0, so they do not change the default score
+    # blockiness: in noisy footage stronger JPEG removes noise, so it rises with SSIM
+    # (scripts/experiment_blockiness.py)
+    "blockiness": 0.0,
     "sharpness_raw": 0.0,
     "embed_norm": 0.0,
 }

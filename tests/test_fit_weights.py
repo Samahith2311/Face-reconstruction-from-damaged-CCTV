@@ -10,7 +10,7 @@ from forensiface.select.quality import DEFAULT_WEIGHTS, load_settings
 
 
 def fake_run(folder, preset, seed):
-    """A run folder where only blockiness (higher is worse) predicts identity similarity."""
+    """A run folder where only corruption (higher is worse) predicts identity similarity."""
     folder.mkdir()
     (folder / "selection.json").write_text(json.dumps({"damage": {"preset": preset}}))
     rng = np.random.default_rng(seed)
@@ -21,7 +21,7 @@ def fake_run(folder, preset, seed):
         for _ in range(60):
             row = dict(zip(DEFAULT_WEIGHTS, rng.uniform(size=len(DEFAULT_WEIGHTS))))
             row["weighted_sum"] = rng.uniform()
-            row["identity_similarity"] = 1 - row["blockiness"] + 0.02 * rng.normal()
+            row["identity_similarity"] = 1 - row["corruption"] + 0.02 * rng.normal()
             writer.writerow(row)
     return str(folder)
 
@@ -36,7 +36,7 @@ def test_fit_finds_the_predictive_metric_and_writes_a_loadable_suggestion(
     runpy.run_path(str(PROJECT_ROOT / "scripts" / "fit_weights.py"), run_name="__main__")
 
     weights, _ = load_settings(out)
-    assert weights["blockiness"] > 0.8 and weights["sharpness_raw"] == 0
+    assert weights["corruption"] > 0.8 and weights["blockiness"] == 0 and weights["sharpness_raw"] == 0
     assert all(value >= 0 for value in weights.values())
     assert "overfit" in out.read_text() and "overfit" in capsys.readouterr().out
     assert DEFAULT_WEIGHTS == before
