@@ -29,7 +29,7 @@ ABLATIONS = ("fused_v1_raw", "v1_candidate", "v1_median", "v1_nopyramid", "v1_no
              "v1_nophoto")
 METRICS = ("psnr", "ssim", "lpips", "identity_glintr100", "identity_w600k", "valid_psnr",
            "valid_ssim", "valid_identity_glintr100")
-TOLERANCE, HARM_MARGIN, MAX_HARM_RATE, CELLS_NEEDED = 0.02, 0.05, 0.15, 3
+TOLERANCE, HARM_MARGIN, MAX_HARM_RATE, CELL_SHARE = 0.02, 0.05, 0.15, 0.75  # 3 of 4
 
 
 def load(folders: list[Path], v0_root: Path) -> list[dict]:
@@ -66,14 +66,15 @@ def verdicts(runs: list[dict]) -> list[dict]:
         table.append({"criterion": criterion, "cell": cell,
                       "verdict": "PASS" if passed else "FAIL", "detail": detail})
 
-    def per_cell(criterion, judge, needed=CELLS_NEEDED):
-        passes = 0
+    def per_cell(criterion, judge, share=CELL_SHARE):
+        passes, total = 0, len(step4.CELLS)
+        needed = math.ceil(share * total)
         for clip, preset in step4.CELLS:
             own = step4.cell_runs(runs, clip, preset)
             passed, detail = judge(own) if own else (False, "no runs")
             passes += passed
             add(criterion, f"{clip}/{preset}", passed, f"n={len(own)} {detail}")
-        add(criterion, "ALL", passes >= needed, f"{passes} of 4 cells, needs {needed}")
+        add(criterion, "ALL", passes >= needed, f"{passes} of {total} cells, needs {needed}")
 
     for suffix, metric in (("", "identity_glintr100"), (" secondary (w600k)", "identity_w600k")):
         for name, others in (("H1'", (*RESTORERS, "denoised_anchor")),
@@ -102,7 +103,7 @@ def verdicts(runs: list[dict]) -> list[dict]:
         return all(fused > v for v in others), (
             f"v1 {fused:.3f} generative {min(others):.3f}..{max(others):.3f}")
 
-    per_cell("H3 (report only)", h3, needed=4)
+    per_cell("H3 (report only)", h3, share=1)
 
     judged = [r for clip, preset in step4.CELLS for r in step4.cell_runs(runs, clip, preset)]
     for suffix, metric in (("", "identity_glintr100"), (" secondary (w600k)", "identity_w600k")):
@@ -167,6 +168,7 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     runs = load(args.runs, args.v0)
+    step4.CELLS = tuple(sorted({(r["clip"], r["preset"]) for r in runs}))
     args.out.mkdir(parents=True, exist_ok=True)
     table = verdicts(runs)
     lines = run_lines(runs)

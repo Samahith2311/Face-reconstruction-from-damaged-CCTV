@@ -6,6 +6,7 @@
 import argparse
 import csv
 import json
+import math
 from pathlib import Path
 
 import cv2
@@ -15,7 +16,7 @@ from forensiface.confidence.maps import FRACTIONS, MAPS
 from forensiface.utils.io import save_png
 
 CELLS = (("clip1", "medium"), ("clip1", "severe"), ("clip2", "medium"), ("clip2", "severe"))
-MIN_AUROC, CELLS_NEEDED = 0.65, 3
+MIN_AUROC, CELL_SHARE = 0.65, 0.75  # 3 of 4
 HALF = FRACTIONS.index(0.5)
 COLOURS = ((224, 125, 37), (48, 114, 244), (148, 184, 0), (30, 30, 30))
 
@@ -39,7 +40,7 @@ def cell_table(runs: list[dict]) -> list[dict]:
 
 
 def verdicts(table: list[dict]) -> list[dict]:
-    out = []
+    out, needed = [], math.ceil(CELL_SHARE * len(CELLS))
     for criterion, judge, detail in (
         ("H5", lambda r: r["auroc"] >= MIN_AUROC, lambda r: f"AUROC {r['auroc']:.3f}"),
         ("H6", lambda r: r["error_top50"] < r["error_all"],
@@ -55,15 +56,15 @@ def verdicts(table: list[dict]) -> list[dict]:
                         "verdict": "PASS" if passed else "FAIL",
                         "detail": detail(row) if row else "no runs"})
         out.append({"criterion": criterion, "cell": "ALL",
-                    "verdict": "PASS" if passes >= CELLS_NEEDED else "FAIL",
-                    "detail": f"{passes} of 4 cells, needs {CELLS_NEEDED}"})
+                    "verdict": "PASS" if passes >= needed else "FAIL",
+                    "detail": f"{passes} of {len(CELLS)} cells, needs {needed}"})
     return out
 
 
 def plot(table: list[dict]) -> np.ndarray:
     """Error of the most confident fraction, divided by the error of all pixels."""
     width, height = 480, 320
-    image = np.full((40 + 2 * height, 2 * width, 3), 255, np.uint8)
+    image = np.full((40 + (len(CELLS) + 1) // 2 * height, 2 * width, 3), 255, np.uint8)
 
     def text(words, x, y, colour=(11, 11, 11)):
         cv2.putText(image, words, (int(x), int(y)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, colour, 1,
@@ -109,6 +110,8 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     runs = [json.loads((f / "scores.json").read_text(encoding="utf-8")) for f in args.runs]
+    global CELLS
+    CELLS = tuple(sorted({(r["clip"], r["preset"]) for r in runs}))
     table = cell_table(runs)
     if not table:
         raise SystemExit("error: no run has a reference, nothing to score")

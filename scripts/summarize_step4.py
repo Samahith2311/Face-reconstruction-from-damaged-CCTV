@@ -174,7 +174,7 @@ INK, MUTED, GRID = (11, 11, 11), (90, 90, 90), (228, 228, 228)
 def k_chart(runs: list[dict]) -> np.ndarray:
     """glintr100 similarity against k, one panel per cell, with two baselines as dashed lines."""
     width, height, left, top, bottom = 620, 380, 55, 40, 45
-    image = np.full((50 + 2 * height, 2 * width, 3), 255, np.uint8)
+    image = np.full((50 + (len(CELLS) + 1) // 2 * height, 2 * width, 3), 255, np.uint8)
 
     def text(panel, words, x, y, scale=0.45, colour=INK):
         cv2.putText(panel, words, (int(x), int(y)), cv2.FONT_HERSHEY_SIMPLEX, scale, colour, 1,

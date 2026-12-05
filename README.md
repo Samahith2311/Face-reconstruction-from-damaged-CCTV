@@ -624,3 +624,22 @@ python scripts/run_confidence.py --run outputs/step4_k16/clip1/<run> `
 python scripts/summarize_step5.py --runs (gi outputs/step5/runs/clip*) --out outputs/step5/summary
 ```
 
+
+## Final test on untouched footage, paper tables, data rules
+
+Write and commit a pre-registration before this is run on any real footage. Read
+`docs/DATA_AND_ETHICS.md` first. The command (file names and labels are examples):
+
+```powershell
+python scripts/final_test.py --videos data/raw/clip3_original.mp4 data/raw/person2_original.mp4 `
+    --labels clip3 person2 --out outputs/final_test
+```
+
+It runs selection (K=16), the restorers, `fusion-v0`, `fusion-v1` and the confidence maps for
+`medium` and `severe`, seeds 42-46, one process at a time, and writes `summary_fusion/` and
+`summary_confidence/`. Rerunning the same command continues where it stopped. A criterion that
+needs 3 of 4 cells on the development set needs 75% of the cells (rounded up) there. It has been
+run only on a tiny synthetic clip.
+
+`python scripts/make_paper_tables.py --out outputs/paper_tables` writes CSV and LaTeX tables from
+the development-set results already in `outputs/`.
