@@ -7,8 +7,9 @@ A research project on trustworthy forensic face reconstruction from damaged CCTV
 - **Step 2:** face detection, tracking, quality scoring and best-frame selection.
 
 - **Step 3:** a held-out clip for the frozen selector, and single-frame restoration baselines.
+- **Step 4:** multi-frame fusion, tested against a pre-registration. **Negative result.**
 
-Multi-frame fusion, confidence maps and a dashboard are not built yet.
+Confidence maps and a dashboard are not built yet.
 
 ## Setup (Windows, PowerShell)
 
@@ -511,4 +512,60 @@ identity. Some outputs are convincing faces of someone else. Do not use these ou
 anyone. Even a clean reference loses identity through these networks (GFPGAN 0.71, CodeFormer
 w=1.0 0.72-0.77, w=0.0 0.25-0.28), so the drift is not only caused by the damage. The lens cracks
 mostly remain, and CodeFormer breaks the colours of some dark crops.
+
+## Step 4: multi-frame fusion (`fusion-v0`) - negative result
+
+Hypotheses and rules were committed before any footage was fused: `docs/step4_prereg.md`, with one
+amendment, also before any run (optical flow is filled in from undamaged pixels where a crop is
+damaged). Selector problems met on the way are in `docs/known_issues.md`; `selector-v1` is
+unchanged.
+
+```powershell
+python scripts/run_sweep.py --video data/raw/<clip>.mp4 --out outputs/<k16>/ --k 16 --frames memory
+python scripts/run_fusion.py --run outputs/<k16>/<clip>_severe_seed42 --clip clip1 --out outputs/step4/clip1_severe_seed42
+python scripts/summarize_step4.py --runs <the run folders> --out outputs/step4_summary/
+```
+
+Method (`src/forensiface/fuse/`): the best-ranked frame is the anchor; the others are registered to
+it with DIS optical flow and a forward-backward check, after a pose gate; lost blocks, crack lines,
+outliers and out-of-frame pixels are masked; weighted median (`fused_only`) and mean
+(`fused_mean`); `template` averages embeddings instead of pixels. Each run saves `support_count` and
+`fusion_std` maps.
+
+| Pre-registered criterion | Verdict |
+|---|---|
+| H1: `fused_only` beats bicubic anchor and every single-frame restorer | **FAIL**, 0 of 4 cells (w600k also 0 of 4) |
+| H2: identity rises at every step k = 1, 2, 4, 8, 16 | **FAIL**, 0 of 4 cells |
+| H3: fused LPIPS is worse than every generative restorer | PASS, 4 of 4 cells |
+
+glintr100 identity similarity to the clean anchor crop, mean over 4-5 seeds, no face = 0:
+
+| method | clip1 medium | clip1 severe | clip2 medium | clip2 severe |
+|---|---|---|---|---|
+| damaged anchor | 0.85 | 0.50 | 0.68 | 0.40 |
+| bicubic_128 | 0.84 | 0.49 | 0.83 | 0.53 |
+| GFPGAN v1.4 | 0.55 | 0.29 | 0.54 | 0.38 |
+| CodeFormer w=1.0 | 0.54 | 0.39 | 0.60 | 0.46 |
+| fused_only | 0.64 | 0.26 | 0.79 | 0.47 |
+| fused_mean | 0.64 | 0.32 | 0.77 | 0.50 |
+| template | 0.78 | 0.38 | 0.73 | 0.45 |
+
+`fused_only` was worse than the best single-frame image in 17 of 19 runs (pooled Wilcoxon median
+difference -0.09, p = 0.0003; frames and seeds are not independent).
+
+**Why it fails, as far as measured**
+
+- There is no brightness or colour matching between frames. Where exposure varies, the median
+  switches source from pixel to pixel and produces a patchwork. In clip 1 (frame brightness spread
+  16-31 gray levels) every run lost identity against its anchor; in clip 2 (7-17) most did not.
+  Spearman between spread and identity change -0.68 over 19 runs, confounded with the clip.
+- Where the anchor crop runs off the frame, fusion fills the black border from other frames. The
+  reference is black there, so PSNR drops by up to 14 dB, and the filled border looks wrong.
+- Lens cracks partly survive: the reused line detector misses parts of jagged and pale cracks.
+
+**Limits.** One person, two clips. `template` against the secondary reference (mean of the clean
+embeddings of the fused frames) scores 0.90 on both `medium` cells, but that reference averages the
+same frames, which favours it; against the anchor reference it loses to bicubic in all four cells.
+The clip 2 rise from k = 1 comes largely from runs whose anchor had no detectable face. No
+parameter was tuned after seeing results, and no photometric matching was tried.
 
