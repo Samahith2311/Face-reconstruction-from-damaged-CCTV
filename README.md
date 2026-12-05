@@ -191,7 +191,7 @@ so on) are stored beside them. These are hand-set heuristics, not validated meas
 | `face_size` | 0.15 | box height / 112, capped at 1 |
 | `det_score` | 0.15 | detector confidence |
 | `exposure` | 0.10 | 1 when mean brightness is 70-180 and gray standard deviation at least 40 |
-| `corruption` | 0.10 | **higher is worse**: fraction of the crop in flat black/gray blocks or on thin dark lines |
+| `corruption` | 0.10 | **higher is worse**: fraction of the crop in flat black/gray blocks or on long thin dark lines |
 | `blockiness` | 0 | pixel steps on the 8x8 JPEG grid relative to steps inside blocks; recorded, not scored (see below) |
 | `sharpness_raw` | 0 | the earlier sharpness (Laplacian variance), kept for comparison |
 | `embed_norm` | 0 | length of the raw ArcFace vector, `n / (n + 20)` |
@@ -231,8 +231,10 @@ Known weaknesses:
   gray levels or more along 60% of its border. Before that test, deep backlit shadow gated 22 of
   366 clean faces; after it, none. A block lost over near-black content is now missed, and shadow
   with a hard outline can still be counted.
-- The crack detector misses part of the cracked area, and can fire on thin wire glasses or single
-  long hairs. A crack typically covers under 12% of a face, so its gate penalty is mild.
+- The crack detector is a heuristic. It counts thin, long, connected, roughly straight dark lines,
+  and nothing when dark candidates cover more than 18% of the face box, so noise is not counted but
+  cracks on a very noisy face are missed. It misses part of the cracked area and can fire on thin
+  wire glasses. A crack typically covers under 12% of a face, so its gate penalty is mild.
 - `sharpness` was tuned on synthetic images. Very noisy faces can score 0.
 - Gate and check thresholds are hand-set and have not been tuned on real footage.
 

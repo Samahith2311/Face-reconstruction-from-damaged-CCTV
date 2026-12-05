@@ -81,7 +81,11 @@ CONSTANTS = {
     # a painted block ends in a hard step, a shadow fades out; calibrated on one backlit clean clip
     "block_edge_step": 12,
     "block_edge_fraction": 0.6,
-    "crack_blackhat_min": 40,
+    "crack_blackhat_min": 30,
+    "crack_noise_factor": 3.0,  # black-hat threshold in noise standard deviations, if higher
+    "crack_max_candidates": 0.18,  # more dark detail than this is texture or noise, not cracks
+    "crack_min_length_px": 20,  # or an eighth of the box width, if longer
+    "raw_crack_blackhat_min": 40,  # the earlier detector, for sharpness_raw only
 }
 
 
@@ -218,25 +222,32 @@ def _hard_edged(gray: np.ndarray, mask: np.ndarray) -> np.ndarray:
 
 
 def _line_mask(gray: np.ndarray, blocks: np.ndarray) -> np.ndarray:
-    """Thin dark lines (cracks) and the pixels just beside them, about 2 pixels each way.
+    """Thin, long, connected, roughly straight dark lines (cracks) and the pixels beside them.
 
     A 5x5 black-hat answers only to dark structures thinner than about 5 pixels, so thick glasses
-    frames and eyebrows mostly do not. Small specks are dropped, then Hough keeps straight runs of
-    at least a fifth of the box width. Thin wire glasses or single long hairs can still trigger it.
+    frames and eyebrows mostly do not. Noise does too, so the threshold rises with the estimated
+    noise, and if the candidates still cover more than ``crack_max_candidates`` of the crop none
+    are counted: noise and fine texture are dense, cracks are sparse. Of the rest, only connected
+    components as long as the minimum length are searched for straight runs of that length.
+    Thin wire glasses can still trigger it, and cracks on a very noisy crop are missed.
     """
     # no smoothing first: it would erase a 1-2 pixel crack
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-    dark = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, kernel) > CONSTANTS["crack_blackhat_min"]
-    dark = dark.astype(np.uint8) & (1 - cv2.dilate(blocks, np.ones((7, 7), np.uint8)))
+    sigma = noise_sigma(cv2.filter2D(gray.astype(np.float32), -1, _NOISE_KERNEL))
+    threshold = max(CONSTANTS["crack_blackhat_min"], CONSTANTS["crack_noise_factor"] * sigma)
+    dark = (cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, kernel) > threshold).astype(np.uint8)
+    dark &= 1 - cv2.dilate(blocks, np.ones((7, 7), np.uint8))
+    mask = np.zeros_like(dark)
+    if dark.mean() > CONSTANTS["crack_max_candidates"]:
+        return mask
+    length = max(CONSTANTS["crack_min_length_px"], gray.shape[1] // 8)
     _, labels, stats, _ = cv2.connectedComponentsWithStats(dark, connectivity=8)
-    long_enough = np.maximum(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT]) >= 8
+    long_enough = np.maximum(stats[:, cv2.CC_STAT_WIDTH], stats[:, cv2.CC_STAT_HEIGHT]) >= length
     long_enough[0] = False  # the background
     dark = long_enough[labels].astype(np.uint8)
-    mask = np.zeros_like(dark)
-    width = gray.shape[1]
     lines = cv2.HoughLinesP(
-        dark * 255, 1, np.pi / 180, threshold=max(15, width // 8),
-        minLineLength=max(15, width // 5), maxLineGap=3,
+        dark * 255, 1, np.pi / 180, threshold=max(15, length // 2),
+        minLineLength=length, maxLineGap=3,
     )
     if lines is not None:
         for x1, y1, x2, y2 in lines.reshape(-1, 4):
@@ -248,7 +259,8 @@ def _raw_line_mask(gray: np.ndarray, blocks: np.ndarray) -> np.ndarray:
     """The earlier crack detector, kept only so that ``sharpness_raw`` stays the old metric."""
     smooth = cv2.medianBlur(gray, 3)
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
-    dark = cv2.morphologyEx(smooth, cv2.MORPH_BLACKHAT, kernel) > CONSTANTS["crack_blackhat_min"]
+    dark = (cv2.morphologyEx(smooth, cv2.MORPH_BLACKHAT, kernel)
+            > CONSTANTS["raw_crack_blackhat_min"])
     dark = dark.astype(np.uint8) & (1 - cv2.dilate(blocks, np.ones((7, 7), np.uint8)))
     mask = np.zeros_like(dark)
     width = gray.shape[1]

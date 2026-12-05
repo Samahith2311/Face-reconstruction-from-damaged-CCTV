@@ -103,7 +103,7 @@ def test_crack_lines_raise_corruption():
     assert metrics(cracked)["line_fraction"] > 0.01
 
 
-@pytest.mark.parametrize("seed", range(5))
+@pytest.mark.parametrize("seed", range(10))
 def test_the_simulators_cracks_raise_corruption_on_a_face_photo(seed):
     cracked = CCTVDamageSimulator({"cracks": {}}, seed).apply(PHOTO, 0, 1)[0]
 
@@ -270,3 +270,21 @@ def test_corruption_gates_under_one_percent_of_the_clean_clips_faces():
     assert len(faces) > 300
     assert len(gated) < 0.01 * len(faces)
     assert len(penalised) < 0.01 * len(faces)
+
+
+@pytest.mark.parametrize("sigma, salt_pepper", [(15, 0.02), (30, 0.05), (50, 0.1), (80, 0.25)])
+@pytest.mark.parametrize("crop", [np.full((200, 200, 3), 128, np.uint8), PHOTO],
+                         ids=["flat", "photo"])
+def test_heavy_noise_does_not_count_as_cracks(crop, sigma, salt_pepper):
+    damaged = noisy(crop, sigma)
+    draw = np.random.default_rng(1).random(damaged.shape[:2])
+    damaged[draw < salt_pepper / 2] = 0
+    damaged[draw > 1 - salt_pepper / 2] = 255
+
+    assert metrics(damaged)["line_fraction"] < metrics(crop)["line_fraction"] + 0.02
+
+
+def test_uniform_noise_does_not_count_as_cracks():
+    noise = np.random.default_rng(0).integers(0, 256, (200, 200, 3)).astype(np.uint8)
+
+    assert metrics(noise)["line_fraction"] < 0.02
