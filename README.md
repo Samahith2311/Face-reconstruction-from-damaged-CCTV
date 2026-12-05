@@ -263,7 +263,7 @@ Known weaknesses:
   cracks on a very noisy face are missed. It misses part of the cracked area and can fire on thin
   wire glasses. A crack typically covers under 12% of a face, so its gate penalty is mild.
 - `sharpness` was tuned on synthetic images. Very noisy faces can score 0.
-- Gate and check thresholds are hand-set and have not been tuned on real footage.
+- Gate and check thresholds are hand-set or calibrated on one clip only (see Frozen below).
 
 ### False-face rejection
 
@@ -357,3 +357,56 @@ metric and of the combined score against all four targets; `matched_faces.csv` h
 
 Dropped frames have no clean counterpart and are excluded; `dropped_frames_excluded` counts them.
 Neighbouring frames are not independent samples, so treat the correlations as descriptive.
+
+## Frozen: selector-v1
+
+The git tag `selector-v1` marks the selector used for the results below. Change nothing in it
+without a new tag and a new run.
+
+**Frozen**
+
+- Weights: sharpness 0.25, frontalness 0.20, face_size 0.15, det_score 0.15, exposure 0.10,
+  corruption 0.10; blockiness, sharpness_raw and embed_norm 0.
+- Gates and checks: `DEFAULT_GATES` and `CONSTANTS` in `src/forensiface/select/quality.py`.
+- K 8, minimum gap 3, track mode `evidence`.
+- Selection models (InsightFace `buffalo_l`), SHA-256:
+  `det_10g.onnx` `5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91`,
+  `w600k_r50.onnx` `4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43`.
+- Evaluation model `glintr100.onnx`, SHA-256 above.
+- Clip `me_walk_half.mp4`, SHA-256 `96d2f834b7a00c940ec31361fa5d3cac95bb8518c627d7733b436f1876959937`.
+
+**Results, seeds 42-46** (mean, sample standard deviation; correlations are with glintr100
+identity similarity)
+
+| | medium | severe | destroyed |
+|---|---|---|---|
+| recall, all clean faces | 0.661 (0.004) | 0.149 (0.106) | 0.034 (0.065) |
+| precision of selected frames | 1.00, 5 runs | 1.00, 4 runs | 1.00, 1 run |
+| abstentions | 0 of 5 | 1 of 5 | 4 of 5 |
+| Spearman, combined score | 0.33 (0.02) | 0.43 (0.19), 4 runs | 0.53 (0.04), 2 runs |
+| Spearman, detector score alone | 0.53 (0.05) | 0.19 (0.22), 4 runs | 0.48 (0.03), 2 runs |
+
+Peak RAM was 2.08 GB per run (5.22 GB committed); GPU memory is not counted. On the clean clip the
+corruption gate penalises 0 of 366 faces.
+
+**Known limitations**
+
+- One clip of one person. The source is backlit and WhatsApp-compressed.
+- Thresholds were calibrated on the clip that is also used to evaluate: nose limit, evidence
+  detector score, identity cosine, block border test, noise limit, crack detector settings.
+  Nothing has been validated on a second clip.
+- On `medium` the combined score ranks identity worse than the detector score alone.
+- The crack detector is a heuristic. On seed 42 `severe`, penalising cracks it now finds lowered
+  the score's rank correlation with identity (0.37 to 0.26 against glintr100, most of it from the
+  corruption value and gate, the rest from dropping blockiness). The selected frames' mean identity
+  similarity fell from 0.405 to 0.386. There is no five-seed figure for the earlier selector.
+- Precision checks the box position, not recognisability. `destroyed` seed 46 selected 8 frames
+  whose mean glintr100 similarity to the clean faces is 0.23: it should arguably have abstained.
+- The identity check rejected 13 real faces and 1 false one over the ten medium and severe runs,
+  while 14 false faces in those runs passed every check.
+- `severe` depends heavily on the seed: recall 0.01 to 0.27.
+- The evaluation model is a relative of the selector's model, and the ground truth is the same
+  detector run on clean frames, not hand labels. Neighbouring frames are not independent samples.
+- Not tested: a second clip, real CCTV footage, several people, the `light` preset, CPU-only
+  runs, faces small enough to make `face_size` vary (it is constant on this clip).
+
