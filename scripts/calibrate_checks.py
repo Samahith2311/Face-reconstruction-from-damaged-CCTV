@@ -19,7 +19,8 @@ from forensiface.select.reject import MAX_HISTORY_GAP, merge_tracks, run_identit
 
 # no check can fail with these, so every face's raw value is measured with a full history
 OPEN = {"max_nose_above_eyes": 1e9, "min_eye_ratio": 0.0, "max_eye_ratio": 1e9,
-        "max_centre_jump": 1e9, "max_size_change": 1e9, "min_track_cosine": 0.0}
+        "max_centre_jump": 1e9, "max_size_change": 1e9, "min_track_cosine": 0.0,
+        "max_noise_sigma": 1e9}
 # threshold: True if larger values are worse
 THRESHOLDS = {"max_nose_above_eyes": True, "min_eye_ratio": False, "max_eye_ratio": True,
               "max_centre_jump": True, "max_size_change": True, "min_track_cosine": False}

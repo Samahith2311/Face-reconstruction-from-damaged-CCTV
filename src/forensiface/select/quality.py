@@ -45,6 +45,9 @@ DEFAULT_GATES = {
     "max_size_change": 1.5,  # size ratio per frame against the recent median
     "min_track_cosine": 0.25,
     "merge_cosine": 0.35,  # tracks this similar are one person
+    # noise standard deviation of the face crop, in gray levels, above which no face can be there.
+    # On the one clip used, faces reached 6.6 and detector hallucinations in noise began at 48.6
+    "max_noise_sigma": 25.0,
     # detections this confident count as evidence for which identity to follow; the 2nd
     # percentile of clean-footage scores (calibrate_checks.py)
     "min_evidence_det_score": 0.57,
@@ -59,6 +62,7 @@ GATE_NAMES = ("corruption_gate", "det_gate", "size_gate", "gate")
 RAW_NAMES = (
     "sharpness_band_energy", "noise_sigma", "embedding_norm", "sharpness_laplacian_var", "face_height_px", "yaw_deg", "pitch_deg", "roll_deg",
     "brightness", "contrast", "block_fraction", "line_fraction", "block_boundary_ratio",
+    "noise_sigma_full",
 )
 CONSTANTS = {
     "sharpness_half_point": 50.0,  # noise-corrected band energy that maps to about 0.5
@@ -280,6 +284,8 @@ def quality_metrics(frame: np.ndarray, bbox, score: float, landmarks, embedding=
     sharp, energy, sigma = _sharpness(gray, blocks | lines)
     raw = _sharpness_raw(gray, blocks | _raw_line_mask(gray, blocks))
     ratio = _boundary_ratio(gray, x1, y1)
+    # at the crop's own size: shrinking to 112 averages the noise away
+    full_sigma = noise_sigma(cv2.filter2D(gray.astype(np.float32), -1, _NOISE_KERNEL))
     result.update(
         sharpness=sharp,
         sharpness_raw=raw / (raw + CONSTANTS["sharpness_raw_half_point"]),
@@ -293,7 +299,7 @@ def quality_metrics(frame: np.ndarray, bbox, score: float, landmarks, embedding=
         blockiness=float(np.clip(ratio - 1, 0, 1)),
         sharpness_laplacian_var=raw, brightness=brightness, contrast=contrast,
         block_fraction=float(blocks.mean()), line_fraction=float(lines.mean()),
-        block_boundary_ratio=ratio,
+        block_boundary_ratio=ratio, noise_sigma_full=full_sigma,
     )
     return result
 

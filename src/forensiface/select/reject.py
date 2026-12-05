@@ -1,7 +1,7 @@
 """Reject detections that do not behave like a real face.
 
-Three independent checks: landmark layout, motion against the track's recent history, and
-embedding similarity to the rest of the track. A face failing any of them is never selected.
+Four independent checks: noise level of the crop, landmark layout, motion against the track's
+recent history, and embedding similarity to the rest of the track. A face failing any of them is never selected.
 Each check only compares a track with itself, so a consistently wrong track can still pass.
 """
 
@@ -13,7 +13,7 @@ LANDMARK_MARGIN = 0.05
 HISTORY = 5
 MAX_HISTORY_GAP = 11
 CHECK_FIELDS = (
-    "landmarks_ok", "temporal_ok", "identity_ok",
+    "noise_ok", "landmarks_ok", "temporal_ok", "identity_ok",
     "eye_bbox_ratio", "nose_height", "centre_jump", "size_change", "track_cosine", "rejected_reason",
 )
 
@@ -94,16 +94,21 @@ def by_track(faces: list[dict]) -> dict[int, list[dict]]:
     return tracks
 
 
+def passes_shape_checks(face: dict) -> bool:
+    return bool(face["noise_ok"] and face["landmarks_ok"] and face["temporal_ok"])
+
+
 def run_shape_checks(faces: list[dict], gates: dict) -> None:
-    """Landmark and motion checks. Needs only boxes and landmarks."""
+    """Noise, landmark and motion checks. Needs only boxes, landmarks and the noise level."""
     for face in faces:
         box = [face[name] for name in ("x1", "y1", "x2", "y2")]
         ok, ratio, nose = check_landmarks(box, face["landmarks"], gates)
-        face.update(landmarks_ok=int(ok), eye_bbox_ratio=ratio, nose_height=nose, temporal_ok=1,
+        noise_ok = int(face["noise_sigma_full"] <= gates["max_noise_sigma"])
+        face.update(noise_ok=noise_ok, landmarks_ok=int(ok), eye_bbox_ratio=ratio, nose_height=nose, temporal_ok=1,
                     centre_jump="", size_change="", identity_ok=1, track_cosine="",
                     rejected_reason="")
     for track in by_track(faces).values():
-        check_motion([f for f in track if f["landmarks_ok"]], gates)
+        check_motion([f for f in track if f["noise_ok"] and f["landmarks_ok"]], gates)
 
 
 def merge_tracks(faces: list[dict], threshold: float) -> None:
@@ -116,7 +121,7 @@ def merge_tracks(faces: list[dict], threshold: float) -> None:
     for face in faces:
         face["iou_track_id"] = face["track_id"]
     tracks = by_track(faces)
-    usable = {t: [f for f in fs if f["landmarks_ok"] and f["temporal_ok"]]
+    usable = {t: [f for f in fs if passes_shape_checks(f)]
               for t, fs in tracks.items()}
     groups: list[dict] = []
     for track in sorted(tracks, key=lambda t: (-len(usable[t]), t)):
@@ -150,13 +155,13 @@ def run_identity_check(faces: list[dict], gates: dict) -> None:
     check cannot reject it. Faces without an embedding are not judged.
     """
     for track in by_track(faces).values():
-        median = median_embedding([f for f in track if f["landmarks_ok"] and f["temporal_ok"]])
+        median = median_embedding([f for f in track if passes_shape_checks(f)])
         for face in track:
             if median is not None and face["embedding"] is not None:
                 cosine = float(unit(face["embedding"]) @ median)
                 face["track_cosine"] = cosine
                 face["identity_ok"] = int(cosine >= gates["min_track_cosine"])
-    names = (("landmarks_ok", "landmarks"), ("temporal_ok", "temporal"),
+    names = (("noise_ok", "noise"), ("landmarks_ok", "landmarks"), ("temporal_ok", "temporal"),
              ("identity_ok", "identity"))
     for face in faces:
         face["rejected_reason"] = "+".join(label for key, label in names if not face[key])

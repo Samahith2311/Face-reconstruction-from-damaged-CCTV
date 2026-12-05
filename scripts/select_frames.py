@@ -35,6 +35,7 @@ def main() -> None:
     parser.add_argument("--max-corruption", type=float,
                         help="corrupted face fraction where the gate reaches 0 (default 0.40)")
     for name, text in (
+        ("max-noise-sigma", "noise check: noise of the face crop in gray levels (25)"),
         ("min-eye-ratio", "landmark check: eye distance / box width, lower limit (0.2)"),
         ("max-eye-ratio", "landmark check: upper limit (0.7)"),
         ("max-nose-above-eyes", "landmark check: nose above the eye line, in eye-mouth heights (0.14)"),
@@ -57,7 +58,7 @@ def main() -> None:
         weights, gates = load_settings(
             args.config, args.weights, min_det_score=args.min_det_score,
             min_face_px=args.min_face_px, max_corruption=args.max_corruption,
-            min_eye_ratio=args.min_eye_ratio, max_eye_ratio=args.max_eye_ratio,
+            max_noise_sigma=args.max_noise_sigma, min_eye_ratio=args.min_eye_ratio, max_eye_ratio=args.max_eye_ratio,
             max_nose_above_eyes=args.max_nose_above_eyes,
             max_centre_jump=args.max_centre_jump, max_size_change=args.max_size_change,
             min_track_cosine=args.min_track_cosine, merge_cosine=args.merge_cosine,

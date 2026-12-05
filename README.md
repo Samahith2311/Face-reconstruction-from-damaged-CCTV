@@ -122,6 +122,7 @@ python scripts/select_frames.py --video data/damaged/<run>/damaged.mp4 `
 | `--min-det-score` | 0.5 | detection gate threshold |
 | `--min-face-px` | 24 | size gate threshold, face box height in pixels |
 | `--max-corruption` | 0.40 | corrupted face fraction where the corruption gate reaches 0 (above 0.05) |
+| `--max-noise-sigma` | 25 | noise check: noise of the face crop at its own size, in gray levels |
 | `--min-eye-ratio`, `--max-eye-ratio` | 0.2, 0.7 | landmark check: eye distance / box width |
 | `--max-nose-above-eyes` | 0.14 | landmark check: how far the nose may sit above the eye line, in eye-to-mouth heights |
 | `--max-centre-jump` | 0.5 | motion check: face sizes per frame from the predicted position |
@@ -171,7 +172,7 @@ The custody log records what was written. It is not signed or tamper-proof.
 
 ### Abstention
 
-A frame is reliable when the chosen identity's face passes all three checks, has a detector score
+A frame is reliable when the chosen identity's face passes all four checks, has a detector score
 of at least `min_evidence_det_score` and a quality score of at least `min_evidence_score`. With
 fewer than `min_reliable_frames` such frames nothing is selected: `selection.json` and the contact
 sheet say `insufficient evidence: no reliable face`. The two quality limits are judgement calls.
@@ -239,12 +240,13 @@ filler. Each has its own column in `frame_scores.csv`.
 
 | Column | Fails when |
 |---|---|
+| `noise_ok` | the crop's noise standard deviation is above `max_noise_sigma`: the detector can find faces in pure noise |
 | `landmarks_ok` | eyes, nose, mouth are not in order along the face, the eye distance / box width is out of range, or a landmark is outside the box |
 | `temporal_ok` | the box jumps or changes size too fast against the track's recent motion |
 | `identity_ok` | the embedding is unlike the median embedding of its identity |
 
 **Limit:** every check compares a detection with its own track. A false detection that repeats
-consistently, or that forms a one-frame track, passes all three.
+consistently, or that forms a one-frame track, passes all four.
 
 ### Tracking
 

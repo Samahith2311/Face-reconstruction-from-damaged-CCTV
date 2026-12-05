@@ -140,3 +140,17 @@ def test_rejection_columns_reach_the_csv(tmp_path):
 
     header = path.read_text().splitlines()[0].split(",")
     assert {"landmarks_ok", "temporal_ok", "identity_ok", "rejected_reason"} <= set(header)
+
+
+def test_a_face_found_in_heavy_noise_is_rejected_and_ordinary_noise_is_not():
+    def noisy(sigma):
+        values = 128 + np.random.default_rng(0).normal(0, sigma, (200, 600, 3))
+        return np.clip(values, 0, 255).astype(np.uint8)
+
+    detector = Script([[face()], [face()], [face()]])
+    frames = [noisy(0), noisy(8), noisy(50)]
+    _, faces = detect_faces(frames, detector, gates=DEFAULT_GATES)
+
+    assert [f["rejected_reason"] for f in faces] == ["", "", "noise"]
+    assert faces[2]["noise_sigma_full"] > DEFAULT_GATES["max_noise_sigma"] > faces[1][
+        "noise_sigma_full"]
