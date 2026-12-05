@@ -223,8 +223,8 @@ def k_chart(runs: list[dict]) -> np.ndarray:
                          colour, 1, cv2.LINE_AA)
                 cv2.circle(panel, points[-1], 4, colour, -1, cv2.LINE_AA)
             cv2.polylines(panel, [np.array(points)], False, colour, 2, cv2.LINE_AA)
-        text(panel, f"{mean_judged(own, 'fused_only', 'identity_glintr100'):.2f}", xs[-1] + 12,
-             y_of(mean_judged(own, "fused_only", "identity_glintr100")) + 4, 0.45)
+        text(panel, f"{mean_judged(own, SERIES[0][0], 'identity_glintr100'):.2f}", xs[-1] + 12,
+             y_of(mean_judged(own, SERIES[0][0], "identity_glintr100")) + 4, 0.45)
     return image
 
 

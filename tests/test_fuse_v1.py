@@ -1,10 +1,12 @@
 import csv
+import runpy
 
 import cv2
 import numpy as np
 from test_fuse import SHIFTS, SIZE, fake_judges, fusion_run, sharp_image
 from test_restore import embedding
 
+from forensiface.detect.detector import PROJECT_ROOT
 from forensiface.fuse.fusion import Frame
 from forensiface.fuse.run_v1 import run_fusion_v1
 from forensiface.fuse.v1 import finalize, fuse_v1, identity_weights, inside_mask
@@ -123,3 +125,31 @@ def test_a_v1_run_sees_no_clean_data_while_fusing(tmp_path):
             ("v1_median", "4")} <= keys
     assert next(r for r in rows if (r["method"], r["k"]) == ("fused_v1", "1"))["fallback"] == "1"
     assert (tmp_path / "out" / "maps" / "support_count_k04.npy").is_file()
+
+
+def test_step4b_rules(monkeypatch):
+    monkeypatch.syspath_prepend(str(PROJECT_ROOT / "scripts"))
+    rules = runpy.run_path(str(PROJECT_ROOT / "scripts" / "summarize_step4b.py"))
+
+    def runs(fused):
+        out = []
+        for clip, preset in (("clip1", "medium"), ("clip1", "severe"), ("clip2", "medium"),
+                             ("clip2", "severe")):
+            rows = {(m, 0): {"identity_glintr100": "0.5", "identity_w600k": "0.5", "lpips": "0.3"}
+                    for m in (*rules["RESTORERS"], "damaged_input")}
+            rows["denoised_anchor", 16] = rows["bicubic_128", 0]
+            for k in (1, 2, 4, 8, 16):
+                rows["fused_v1", k] = {"identity_glintr100": str(fused),
+                                       "identity_w600k": str(fused), "lpips": "0.4"}
+            out.append({"clip": clip, "preset": preset, "reference": True, "rows": rows})
+        return out
+
+    def verdict(data, name):
+        return next(r["verdict"] for r in rules["verdicts"](data)
+                    if (r["criterion"], r["cell"]) == (name, "ALL"))
+
+    good, bad = runs(0.5), runs(0.4)
+    assert [verdict(good, n) for n in ("H1'", "H2'", "H4")] == ["PASS"] * 3
+    assert [verdict(bad, n) for n in ("H1'", "H4")] == ["FAIL"] * 2
+    good[0]["rows"]["fused_v1", 16]["identity_glintr100"] = "0.1"  # one cell may fail
+    assert verdict(good, "H1'") == "PASS" and verdict(good, "H4") == "FAIL"

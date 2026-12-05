@@ -569,3 +569,37 @@ same frames, which favours it; against the anchor reference it loses to bicubic 
 The clip 2 rise from k = 1 comes largely from runs whose anchor had no detectable face. No
 parameter was tuned after seeing results, and no photometric matching was tried.
 
+## Step 4b: `fusion-v1` (development round) - passes, mostly by falling back
+
+Rules were committed before the first run (`docs/step4b_prereg.md`). Full tables, every variant and
+the fallback list: `docs/step4b_variants.md`. Clips 1 and 2 are a development set, not a test.
+
+Changes over `fusion-v0`: per-frame gain and offset matching to the anchor, no filling outside the
+anchor's frame, leave-one-out identity weights, dilated damage masks and temporal outlier rejection,
+a Laplacian pyramid blend instead of the pixel median, bicubic resampling of the result, and a
+fallback to the anchor when consistency checks fail.
+
+| glintr100, k = 16 | clip1/medium | clip1/severe | clip2/medium | clip2/severe |
+|---|---|---|---|---|
+| `bicubic_128` (anchor) | 0.842 | 0.492 | 0.833 | 0.526 |
+| `denoised_anchor` | 0.832 | 0.532 | 0.790 | 0.515 |
+| `fused_v0` | 0.644 | 0.257 | 0.790 | 0.465 |
+| `fused_v1` | 0.853 | 0.492 | 0.839 | 0.557 |
+| fallback runs | 4 of 5 | 4 of 4 | 4 of 5 | 3 of 5 |
+
+H1' PASS (3 of 4 cells), H2' PASS, H4 PASS (0 of 19 runs harmed), H3 as expected.
+
+Limitations:
+
+- 15 of 19 outputs are the anchor itself. The gain comes from 4 runs and the cell margins are
+  0.006 to 0.031. This is "no harm, small gain sometimes", not evidence that fusion works generally.
+- `denoised_anchor` beats `fused_v1` on clip1/severe, and has better PSNR and LPIPS everywhere.
+- White cracks are not detected by the crack mask.
+- One person, two clips, n = 4 or 5 per cell. No untouched footage was used.
+
+```powershell
+python scripts/run_fusion_v1.py --run outputs/step4_k16/clip1/<run> --clip clip1 `
+    --v0 outputs/step4/clip1_severe_seed42 --out outputs/step4b/it1/clip1_severe_seed42
+python scripts/summarize_step4b.py --runs (gi outputs/step4b/it1/clip*) --v0 outputs/step4 `
+    --out outputs/step4b/it1_summary
+```
