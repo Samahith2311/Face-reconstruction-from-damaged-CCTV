@@ -219,6 +219,20 @@ The other default weights are unchanged, so they now sum to 0.95.
 `scripts/fit_weights.py` suggests weights fitted to glintr100 identity similarity and writes them to
 `configs/suggested_weights.yaml`. They are not the defaults.
 
+The defaults were kept. Adoption rule, fixed beforehand: the fitted weights must beat both the
+default weights and the detector score alone on every left-out preset with at least 30 faces. On
+the seed 42 runs they did not. Spearman against glintr100 identity similarity:
+
+| Left-out preset | faces | fitted | default weights | detector score only |
+|---|---|---|---|---|
+| medium | 233 | 0.43 | 0.31 | **0.55** |
+| severe | 90 | **0.61** | 0.35 | 0.14 |
+| destroyed | 3 | 0.50 | 1.00 | 0.50 |
+
+Without `embed_norm` the fitted weights also lose to the default weights (0.19 and 0.26 on medium
+and severe), so the severe gain comes from `embed_norm`. On medium the default weights are clearly
+worse than the detector score alone.
+
 `weighted_sum` = sum of weight x metric, using `1 - value` for `corruption` and `blockiness`.
 `score` = `weighted_sum` x `gate`, where `gate` is the product of:
 
