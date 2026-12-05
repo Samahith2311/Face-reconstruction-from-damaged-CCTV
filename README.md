@@ -227,7 +227,10 @@ Weights and gate defaults are in `src/forensiface/select/quality.py`.
 
 Known weaknesses:
 
-- The block heuristic can fire on flat near-black areas (hair, dark backgrounds).
+- A flat near-black or mid-gray area counts as a lost block only if its surroundings differ by 12
+  gray levels or more along 60% of its border. Before that test, deep backlit shadow gated 22 of
+  366 clean faces; after it, none. A block lost over near-black content is now missed, and shadow
+  with a hard outline can still be counted.
 - The crack detector misses part of the cracked area, and can fire on thin wire glasses or single
   long hairs. A crack typically covers under 12% of a face, so its gate penalty is mild.
 - `sharpness` was tuned on synthetic images. Very noisy faces can score 0.

@@ -4,6 +4,7 @@ import pytest
 from skimage import data
 
 from forensiface.damage.simulator import CCTVDamageSimulator
+from forensiface.detect.detector import PROJECT_ROOT
 from forensiface.select.quality import (
     DEFAULT_WEIGHTS,
     combined_score,
@@ -239,3 +240,33 @@ def test_detection_and_size_gates_and_their_product():
         for n, w in DEFAULT_WEIGHTS.items()
     )
     assert combined_score(result) == pytest.approx(0.5 * weighted)
+
+def test_deep_shadow_is_not_read_as_lost_blocks():
+    # a backlit face: near-black in the middle, fading smoothly into the surroundings
+    y, x = np.mgrid[0:200, 0:200]
+    level = np.clip((np.hypot(x - 100, y - 100) - 50) * 0.5, 2, 60).astype(np.uint8)
+    shadow = cv2.cvtColor(level, cv2.COLOR_GRAY2BGR)
+    blocked = textured()
+    blocked[48:112, 48:144] = 0
+
+    assert metrics(shadow)["block_fraction"] < 0.05
+    assert metrics(blocked)["block_fraction"] > 0.15
+
+
+CLEAN_CLIP = PROJECT_ROOT / "data" / "raw" / "me_walk_half.mp4"
+
+
+@pytest.mark.skipif(not CLEAN_CLIP.is_file(), reason="the local clean clip is not in the repository")
+def test_corruption_gates_under_one_percent_of_the_clean_clips_faces():
+    from forensiface.detect.detector import FaceDetector
+    from forensiface.select.selector import detect_faces
+    from forensiface.utils.io import read_frames
+
+    _, faces = detect_faces(read_frames(CLEAN_CLIP), FaceDetector())
+    gated = [f for f in faces if f["corruption_gate"] == 0]
+    penalised = [f for f in faces if f["corruption_gate"] < 1]
+    print(f"clean faces {len(faces)}, gated {len(gated)}, penalised {len(penalised)}")
+
+    assert len(faces) > 300
+    assert len(gated) < 0.01 * len(faces)
+    assert len(penalised) < 0.01 * len(faces)

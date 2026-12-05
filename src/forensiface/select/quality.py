@@ -78,6 +78,9 @@ CONSTANTS = {
     "full_contrast_std": 40.0,
     "block_black_max": 10,
     "block_gray_tolerance": 8,
+    # a painted block ends in a hard step, a shadow fades out; calibrated on one backlit clean clip
+    "block_edge_step": 12,
+    "block_edge_fraction": 0.6,
     "crack_blackhat_min": 40,
 }
 
@@ -177,7 +180,10 @@ def _sharpness_raw(gray: np.ndarray, damaged: np.ndarray) -> float:
 
 
 def _block_mask(crop: np.ndarray, gray: np.ndarray) -> np.ndarray:
-    """Flat, colourless, near-black or mid-gray areas: what lost macroblocks look like."""
+    """Flat, colourless, near-black or mid-gray areas with hard borders: lost macroblocks.
+
+    Deep shadow is also flat and near-black, but its border is mostly a soft one.
+    """
     spread = crop.max(axis=2).astype(int) - crop.min(axis=2)
     level = gray.astype(int)
     pure = (spread <= 12) & (
@@ -190,7 +196,25 @@ def _block_mask(crop: np.ndarray, gray: np.ndarray) -> np.ndarray:
     kernel = np.ones((5, 5), np.uint8)
     core = (pure & flat).astype(np.uint8)
     mask = cv2.dilate(core, kernel) & pure.astype(np.uint8)
-    return cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((7, 7), np.uint8))
+    return _hard_edged(gray, mask)
+
+
+def _hard_edged(gray: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """The connected areas of ``mask`` whose surroundings differ sharply along most of the border."""
+    count, labels = cv2.connectedComponents(mask)
+    values = gray.astype(np.float32)
+    kept = np.zeros_like(mask)
+    for label in range(1, count):
+        area = labels == label
+        ring = (cv2.dilate(area.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=3) > 0) & (
+            mask == 0)
+        if not ring.any():
+            continue
+        steps = np.abs(values[ring] - np.median(values[area]))
+        if (steps >= CONSTANTS["block_edge_step"]).mean() >= CONSTANTS["block_edge_fraction"]:
+            kept[area] = 1
+    return kept
 
 
 def _line_mask(gray: np.ndarray, blocks: np.ndarray) -> np.ndarray:
