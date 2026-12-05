@@ -127,7 +127,7 @@ python scripts/select_frames.py --video data/damaged/<run>/damaged.mp4 `
 | `--max-nose-above-eyes` | 0.14 | landmark check: how far the nose may sit above the eye line, in eye-to-mouth heights |
 | `--max-centre-jump` | 0.5 | motion check: face sizes per frame from the predicted position |
 | `--max-size-change` | 1.5 | motion check: size ratio per frame against the recent median |
-| `--min-track-cosine` | 0.25 | identity check: cosine to the identity's median embedding |
+| `--min-track-cosine` | 0.106 | identity check: cosine to the identity's median embedding |
 | `--merge-cosine` | 0.35 | tracks with median embeddings this similar are one person |
 | `--config` | none | YAML or JSON file with the same settings |
 
@@ -292,6 +292,19 @@ prints the false rejection rate before and after and writes nothing.
 
 On the one clip used so far (366 clean faces) only the nose limit moved, from 0 to 0.14, taking
 false rejections from 18 (4.9%) to 1 (0.3%). The motion and identity limits already rejected none.
+
+#### Identity threshold: calibrated with ground-truth labels
+
+```powershell
+python scripts/calibrate_checks.py --identity-runs outputs/<medium run>/ outputs/<severe run>/
+```
+
+`min_track_cosine` = 0.106 is the 1st percentile of the cosine among **real** faces (IoU >= 0.3
+with a clean-frame face) in the seed 42 medium and severe runs, 324 real faces. **This uses
+ground-truth labels from the clip that is also used to evaluate, so it must be validated on a
+second clip.** At the earlier 0.25 the check rejected 9 real faces in those runs (6 medium,
+3 severe); at 0.106 it rejects 4. Those runs hold only 1 false face, so they say nothing about how
+well either value catches false faces.
 
 ### Multi-seed sweep
 

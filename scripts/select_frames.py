@@ -41,7 +41,7 @@ def main() -> None:
         ("max-nose-above-eyes", "landmark check: nose above the eye line, in eye-mouth heights (0.14)"),
         ("max-centre-jump", "motion check: face sizes per frame (0.5)"),
         ("max-size-change", "motion check: size ratio per frame (1.5)"),
-        ("min-track-cosine", "identity check: cosine to the track's median embedding (0.25)"),
+        ("min-track-cosine", "identity check: cosine to the track's median embedding (0.106)"),
         ("merge-cosine", "merge tracks whose median embeddings are this similar (0.35)"),
         ("min-evidence-det-score", "detector score that counts as identity evidence (0.57)"),
         ("min-evidence-score", "quality score a frame needs to count as reliable (0.3)"),

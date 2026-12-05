@@ -43,7 +43,9 @@ DEFAULT_GATES = {
     "max_nose_above_eyes": 0.14,
     "max_centre_jump": 0.5,  # face sizes per frame, from the predicted position
     "max_size_change": 1.5,  # size ratio per frame against the recent median
-    "min_track_cosine": 0.25,
+    # 1st percentile of REAL faces in the seed 42 medium and severe runs of the one clip, using its
+    # ground-truth labels (calibrate_checks.py --identity-runs); needs validating on a second clip
+    "min_track_cosine": 0.106,
     "merge_cosine": 0.35,  # tracks this similar are one person
     # noise standard deviation of the face crop, in gray levels, above which no face can be there.
     # On the one clip used, faces reached 6.6 and detector hallucinations in noise began at 48.6
