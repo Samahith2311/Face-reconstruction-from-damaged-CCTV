@@ -85,3 +85,13 @@ independent, and seeds reuse the same footage, so p-values are descriptive only.
 
 Parameters are developed on synthetic images only. One visual check of the masks on a real crop is
 allowed to find bugs; no parameter is chosen by identity, PSNR, SSIM or LPIPS on the clips.
+
+## Amendment 1, before any run on footage
+
+Found with the synthetic test: where the anchor itself is damaged (a lost block), optical flow has
+nothing to match, every other frame is rejected and the damaged anchor pixel survives. So flow on
+and within 4 pixels of a damaged pixel of either crop is now replaced by a smooth average
+(Gaussian, sigma 24) of the flow at undamaged pixels, before the forward-backward check.
+Hypotheses, decision rules, metrics and all other parameters are unchanged. No clip had been
+fused when this was written.
+
