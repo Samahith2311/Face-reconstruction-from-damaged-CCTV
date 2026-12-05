@@ -6,7 +6,9 @@ A research project on trustworthy forensic face reconstruction from damaged CCTV
   ground truth.
 - **Step 2:** face detection, tracking, quality scoring and best-frame selection.
 
-Restoration, fusion, confidence maps and a dashboard are not built yet.
+- **Step 3:** a held-out clip for the frozen selector, and single-frame restoration baselines.
+
+Multi-frame fusion, confidence maps and a dashboard are not built yet.
 
 ## Setup (Windows, PowerShell)
 
@@ -409,4 +411,104 @@ corruption gate penalises 0 of 366 faces.
   detector run on clean frames, not hand labels. Neighbouring frames are not independent samples.
 - Not tested: a second clip, real CCTV footage, several people, the `light` preset, CPU-only
   runs, faces small enough to make `face_size` vary (it is constant on this clip).
+
+## Step 3A: the frozen selector on a second clip
+
+`selector-v1` was run on `clip2.mp4` with nothing changed: `select/`, `detect/` and `damage/` are
+identical to the tag. The source (HEVC, 1280x720, 747 frames, 29.89 fps) was converted by keeping
+every second frame, giving 374 frames at 14.94 fps, the rate of clip 1:
+
+```powershell
+ffmpeg -i data/raw/clip2_original.mp4 -vf framestep=2 -fps_mode passthrough -c:v libx264 -preset slow -crf 18 -pix_fmt yuv420p -an data/raw/clip2.mp4
+```
+
+**Clip 2 is held-out footage, not a held-out person.** The two clips' clean faces have a mean
+glintr100 similarity of 0.53; a different person scores about 0.00 against either.
+
+```powershell
+python scripts/report_selection.py --sweep clip1=outputs/<sweep1> clip2=outputs/<sweep2> --out outputs/<report>/
+```
+
+Seeds 42-46, mean:
+
+| | clip 1 medium / severe / destroyed | clip 2 medium / severe / destroyed |
+|---|---|---|
+| recall, all clean faces | 0.66 / 0.15 / 0.03 | 0.88 / 0.29 / 0.04 |
+| precision of selected frames | 1.00 / 1.00 / 1.00 | 1.00 / 0.84 / 0.78 |
+| abstentions of 5 | 0 / 1 / 4 | 0 / 0 / 2 |
+| Spearman, score vs glintr100 | 0.33 / 0.43 / 0.53 | 0.50 / 0.38 / 0.39 |
+
+Mean glintr100 similarity of the picked frames (runs that did not abstain):
+
+| clip, preset | combined score | detector score | embed_norm | random | oracle |
+|---|---|---|---|---|---|
+| 1 medium | 0.781 | 0.780 | 0.842 | 0.677 | 0.867 |
+| 1 severe | 0.318 | 0.270 | 0.382 | 0.255 | 0.448 |
+| 1 destroyed (1 run) | 0.229 | 0.219 | 0.213 | 0.169 | 0.281 |
+| 2 medium | 0.794 | 0.748 | 0.789 | 0.650 | 0.917 |
+| 2 severe | 0.378 | 0.369 | 0.426 | 0.315 | 0.504 |
+| 2 destroyed (3 runs) | 0.124 | 0.120 | 0.144 | 0.127 | 0.156 |
+
+The combined score beats random picking on medium and severe, is close to the detector score
+alone, and is usually beaten by `embed_norm` alone.
+
+Failures seen on clip 2, left as they are:
+
+- The landmark check rejects 23 of 241 clean faces (9.5%), against 1 of 366 on clip 1.
+- `destroyed` seed 42 did not abstain and picked a frame of pure noise with a black block. The
+  block made the median-based noise estimate 0.0, so the noise check passed it; the corruption
+  gate then caught it, but a gated frame can still fill a short selection.
+- Several `severe` and `destroyed` runs on both clips did not abstain although the picked faces are
+  unrecognisable by eye.
+
+## Step 3B: single-frame restoration baselines
+
+```powershell
+pip install -r requirements.txt            # adds torchvision (same CUDA build as torch) and lpips
+python scripts/fetch_eval_model.py
+python scripts/download_models.py          # code into third_party/, weights into models/
+python scripts/run_baselines.py --run outputs/<sweep>/<clip>_severe_seed42 --clip clip1 --out outputs/baselines/clip1_severe_seed42
+python scripts/summarize_baselines.py --runs outputs/baselines/clip1_medium_seed42 outputs/baselines/clip1_severe_seed42 --out outputs/baselines_summary/
+```
+
+Methods: `bicubic_128` (area downsample to 128, bicubic back to 512), GFPGAN v1.4, CodeFormer at
+fidelity 0.0, 0.5 and 1.0, on the aligned 512 crops of the selected frames. Restorers run no
+detector and paste nothing back, and see only damaged crops.
+
+**Dependencies.** `basicsr` and `gfpgan` do not import with current torchvision, so neither is
+installed and torch was not changed. `download_models.py` clones both official repositories at
+pinned commits into the git-ignored `third_party/`; `restore/official.py` registers small stand-ins
+for the few `basicsr` helpers and loads only the architecture files. Pre- and post-processing match
+the official inference scripts. Outputs are byte-identical across runs (GFPGAN's inference noise is
+seeded).
+
+**Licences.** CodeFormer: S-Lab License 1.0, **non-commercial only**. GFPGAN: Apache-2.0, except
+for third-party components listed in its LICENSE, and it was trained with other models and data.
+InsightFace models (detector, ArcFace, glintr100): **non-commercial research only**. LPIPS: BSD-2.
+
+**Evaluation.** The reference is the clean frame aligned with the FFHQ template by landmarks found
+on the clean frame. Crops are aligned by their own landmarks, so PSNR, SSIM and LPIPS include
+alignment error. Identity needs a face in the crop; without one the value is NaN and counted as a
+failure. "Sharp but wrong" means Laplacian variance at least that of the reference with glintr100
+similarity below 0.3; noise also raises that variance, and 0.3 is a judgement.
+
+**Results**, seed 42, 8 frames each. glintr100 identity similarity to the clean reference:
+
+| method | clip 1 medium | clip 1 severe | clip 2 medium | clip 2 severe | sharp but wrong, of 32 |
+|---|---|---|---|---|---|
+| damaged input | 0.80 | 0.45 (7) | 0.88 (7) | 0.58 | 2 |
+| bicubic_128 | 0.82 | 0.48 | 0.87 | 0.68 | 1 |
+| GFPGAN v1.4 | 0.56 | 0.39 | 0.63 | 0.48 | 4 |
+| CodeFormer w=0.0 | 0.20 | 0.18 (7) | 0.29 | 0.21 | 25 |
+| CodeFormer w=0.5 | 0.38 | 0.31 (7) | 0.50 | 0.35 | 9 |
+| CodeFormer w=1.0 | 0.53 | 0.43 | 0.68 | 0.52 | 3 |
+
+A number in brackets is how many of the 8 frames had a face, where fewer than 8.
+
+**Restoration made faces sharper and perceptually closer (lower LPIPS), and less like the person.**
+In all four conditions GFPGAN and every CodeFormer setting score below plain bicubic resampling on
+identity. Some outputs are convincing faces of someone else. Do not use these outputs to identify
+anyone. Even a clean reference loses identity through these networks (GFPGAN 0.71, CodeFormer
+w=1.0 0.72-0.77, w=0.0 0.25-0.28), so the drift is not only caused by the damage. The lens cracks
+mostly remain, and CodeFormer breaks the colours of some dark crops.
 

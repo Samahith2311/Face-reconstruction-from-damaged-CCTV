@@ -10,6 +10,6 @@ onnxruntime-gpu==1.32.0
 pyyaml==6.0.4
 pytest==9.2.0
 -e .
-# restoration baselines: torchvision must match torch; lpips is installed without its dependencies
+# restoration baselines: torchvision must match the torch build
 torchvision==0.29.1+cu130
 lpips==0.1.4
