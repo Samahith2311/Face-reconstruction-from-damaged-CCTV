@@ -1,13 +1,15 @@
 import csv
 import json
 import math
+import runpy
+import sys
 
 import cv2
 import numpy as np
 import pytest
 from skimage import data
 
-from forensiface.detect.detector import Detection
+from forensiface.detect.detector import PROJECT_ROOT, Detection
 from forensiface.restore import Bicubic128, check_crop
 from forensiface.restore.baselines import INPUT_METHOD, compare, run_baselines, summarise
 from forensiface.restore.official import missing
@@ -164,3 +166,26 @@ def test_official_models_load_run_and_repeat_exactly(which):
     # trained weights sharpen and stay close to the input; random weights would do neither
     assert cv2.PSNR(first, PHOTO) > 18
     assert cv2.Laplacian(first, cv2.CV_64F).var() > cv2.Laplacian(damaged, cv2.CV_64F).var()
+
+
+def test_summary_pairs_identity_with_the_input_on_the_same_frames_only():
+    script = runpy.run_path(str(PROJECT_ROOT / "scripts" / "summarize_baselines.py"))
+    rows = [{"method": m, "index": i, "identity_glintr100": v} for m, i, v in (
+        (INPUT_METHOD, "1", "0.5"), (INPUT_METHOD, "2", "nan"),
+        ("x", "1", "0.2"), ("x", "2", "0.9"))]
+
+    assert script["paired_change"](rows, "x") == (pytest.approx(-0.3), 1)
+
+
+def test_summary_merges_runs_into_a_table_and_a_chart(tmp_path, monkeypatch):
+    sweep_run(tmp_path / "run")
+    run_baselines(tmp_path / "run", tmp_path / "out", {"bicubic_128": Bicubic128}, judges, "clip1")
+    script = str(PROJECT_ROOT / "scripts" / "summarize_baselines.py")
+    monkeypatch.setattr(sys, "argv", [
+        "summarize_baselines.py", "--runs", str(tmp_path / "out"), "--out", str(tmp_path / "sum")])
+    runpy.run_path(script, run_name="__main__")
+
+    rows = list(csv.DictReader((tmp_path / "sum" / "baselines_summary.csv").open()))
+    assert [r["method"] for r in rows] == [INPUT_METHOD, "bicubic_128"]
+    assert float(rows[1]["clip1/severe/psnr"]) > 0
+    assert (tmp_path / "sum" / "baselines_summary.png").is_file()
