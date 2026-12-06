@@ -61,3 +61,14 @@ needs a fresh check.
 | Streamlit | not checked (believed Apache 2.0) | UNVERIFIED |
 
 The model weights are downloaded by the scripts and are not redistributed in this repository.
+
+## Consent record, final test (subject IDs only)
+
+Recorded 2026-12-06 from the developer's statement in the session. A subject without a recorded
+"yes" is excluded from the final test.
+
+| Subject | File | Consent | Date given | Source |
+|---|---|---|---|---|
+| S1 (developer) | clip3_original.mp4 | yes | 2026-12-06 | direct file |
+| S2 | person2_original.mp4 | NOT RECORDED (the statement left "[yes/no]" unfilled); excluded | not recorded | not recorded |
+| S3 | person3_original.mp4 | NOT RECORDED (the statement left "[yes/no]" unfilled); excluded | not recorded | not recorded |
