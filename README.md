@@ -638,8 +638,7 @@ python scripts/final_test.py --videos data/raw/clip3_original.mp4 data/raw/perso
 It runs selection (K=16), the restorers, `fusion-v0`, `fusion-v1` and the confidence maps for
 `medium` and `severe`, seeds 42-46, one process at a time, and writes `summary_fusion/` and
 `summary_confidence/`. Rerunning the same command continues where it stopped. A criterion that
-needs 3 of 4 cells on the development set needs 75% of the cells (rounded up) there. It has been
-run only on a tiny synthetic clip.
+needs 3 of 4 cells on the development set needs 75% of the cells (rounded up) there.
 
 `python scripts/make_paper_tables.py --out outputs/paper_tables` writes CSV and LaTeX tables from
 the development-set results already in `outputs/`.
@@ -654,7 +653,23 @@ venv\Scripts\python scripts\score_final.py --test outputs/final_test --out docs/
 C1 averages the per-run AUROCs in `confidence/*/scores.json` (the pixel errors are not saved, so
 pixels cannot be pooled). R2 needs at least 2 subjects, else it prints `NOT TESTABLE`. A run with
 no face in an output counts as identity 0; a run with no clean reference is listed as not scored.
-It has been run only on a development clip, where the numbers mean nothing.
+
+**Results (final test, run once on 2026-12-06).** Three subjects: clip3 (the development person),
+person2 and person3 (other people, with consent). 30 runs, 0 abstained. Official scorer output:
+`docs/final_test_results.md`. Report: `docs/final_results.md`. Deviations: `docs/final_deviations.md`
+(a memory interruption; the same command was resumed unchanged). Primary metric glintr100:
+
+| Criterion | Verdict | Result |
+|---|---|---|
+| F1 fusion-v1 beats bicubic by >= +0.03 | **FAIL** | gain +0.004, 95% CI [-0.002, +0.014] |
+| F2 at most 15% of runs harmed by > 0.05 | PASS | 0.0% |
+| F3 fusion-v1 >= denoised anchor | PASS | 0.675 vs 0.661 |
+| R1 generative restorers below bicubic | PASS | anchor 0.671; GFPGAN 0.544; CodeFormer 0.375 / 0.478 / 0.550 (w 0.0 / 0.5 / 1.0) |
+| C1 restorer-disagreement AUROC >= 0.65, both presets | PASS | medium 0.704, severe 0.678 |
+| R2 false matches (report only) | REPORT | 6.7% for fused_v1, bicubic and denoised; 0.0-3.3% for the restorers |
+
+The main claim, that multi-frame fusion improves identity over a single upscaled frame, fails on
+held-out footage. Only 3 subjects, so all intervals rest on very few independent units.
 
 
 ## Dashboard, chain of custody and recovery (local only)
@@ -696,7 +711,7 @@ back to a single frame in most development runs; restorers can change identity; 
 tamper-evident, not tamper-proof (keep its head hash elsewhere); recovery: an MP4 without in-band
 SPS/PPS cannot be decoded once its index is gone, decoded frames can hold concealed damage, time gaps
 from lost GOPs are not represented, only one encoder setting was tested. The pre-registered final test
-has not been run (the held-out footage does not exist yet). Not sufficient for identification without
+was run on 3 subjects and its main criterion F1 fails (`docs/final_results.md`). Not sufficient for identification without
 expert review.
 
 **Licences** (checked against the files on 2026-12-06, details and unverified items in
