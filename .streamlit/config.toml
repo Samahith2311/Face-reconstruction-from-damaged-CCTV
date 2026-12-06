@@ -1,6 +1,25 @@
 [browser]
 gatherUsageStats = false
 
+[client]
+# no "Deploy" (cloud) button: this tool is offline only
+toolbarMode = "minimal"
+
+# Dark forensic workstation: one accent (#5B5FEF: white text on it 4.85:1, against the
+# background 3.68:1), body text 14.5:1. System fonts only (no font downloads: offline).
+[theme]
+base = "dark"
+primaryColor = "#5B5FEF"
+backgroundColor = "#0F172A"
+secondaryBackgroundColor = "#192134"
+textColor = "#E2E8F0"
+linkColor = "#A5B4FC"
+borderColor = "#334155"
+font = "'Segoe UI', system-ui, -apple-system, Roboto, Arial, sans-serif"
+codeFont = "Consolas, 'Cascadia Mono', ui-monospace, monospace"
+baseRadius = "6px"
+showWidgetBorder = true
+
 [server]
 address = "127.0.0.1"
 headless = true

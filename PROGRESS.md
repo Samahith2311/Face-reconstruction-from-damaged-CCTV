@@ -24,6 +24,24 @@ Resume: "read PROGRESS.md and continue". Work in `C:/forensiface` only, with
   `docs/DATA_AND_ETHICS.md` licence table checked against the files (LPIPS, FFmpeg, Streamlit rows
   marked UNVERIFIED), `REPORT2.md`.
 
+- Phase 3 committed `44aff1f`.
+- UI task (presentation only): dark theme + CSS, `src/forensiface/app/ui.py` (banners, stepper,
+  custody filters, reopen), rewritten `app/streamlit_app.py`, `run_dashboard.bat`,
+  `tests/test_ui_helpers.py`, 3 screenshots in `docs/screenshots/`, REPORT2 "UI changes". 225 passed.
+  Tag `ui-v1`.
+
+## UI task: choices and assumptions
+- ui-ux-pro-max skill used (design-system query). Its suggested Inter font (Google Fonts) was NOT
+  used: offline rule; system fonts instead. Its marketing "pattern" (hero/testimonials) was ignored.
+  `/ui-ux-pro-max:design` and `/web-artifacts-builder` were not run: the first overlaps the skill used,
+  the second builds claude.ai React artifacts, not a Streamlit page.
+- Kept `st.tabs` (existing UI test unchanged) and added `?step=` deep links via `st.tabs(default=)`.
+- Integrity status is "last checked" (re-hashing on every rerun would be slow on large evidence);
+  it is checked automatically when a case is opened or reopened, and each check is logged.
+- Screenshots: no playwright; used the installed Edge via its DevTools protocol (scratch script, not
+  committed). Analysis screenshot cropped so no face is committed (DATA_AND_ETHICS.md).
+- Scratch case DEMO-1 holds several contact-sheet exports from smoke tests (git-ignored).
+
 ## In progress
 - Nothing.
 

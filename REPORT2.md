@@ -46,3 +46,31 @@ unverified. The docs-only commits after the last full run did not re-run the sui
 **Remaining.** Run the pre-registered final test once `clip3_original.mp4` and the `person*_original.mp4`
 videos exist: `final_test.py` on them (medium and severe, seeds 42-46), then `score_final.py`, then
 `make_paper_tables.py`. Nothing in the criteria may change after the first result.
+
+## UI changes (tag `ui-v1`, presentation only)
+
+**Before:** default Streamlit light theme, 8 plain tabs, verdicts as generic success/error boxes,
+enhanced images with the watermark only inside the picture, custody as an unfiltered table, a
+"Deploy" (cloud) button in the toolbar. **After:** dark workstation theme (`.streamlit/config.toml`,
+one accent `#5B5FEF`, body text 14.5:1, accent 3.7:1 against the background, system fonts, no font
+downloads) plus a small CSS block; a sidebar with the case ID, the evidence SHA-256 (short and
+full, copyable), the integrity status and a workflow stepper whose states are words (done / ready
+/ optional / locked); status banners with icon + word + colour (PASS: RELIABLE FACE FOUND,
+STOP: INSUFFICIENT EVIDENCE, INTEGRITY VERIFIED/FAILED, FUSION FELL BACK); an "ENHANCED - NOT
+ORIGINAL EVIDENCE" tag next to every enhanced image and a red alert panel for AI output; original vs
+enhanced side by side with a view toggle; confidence legend in words; custody filters, a full-width
+Verify button and a mismatch list; tooltips, stage-named progress bars, empty states, a first-run
+help panel, alt text on images; reopen an existing case from the sidebar or a link
+(`?case=<ID>&step=analysis`); toolbar without "Deploy"; `run_dashboard.bat`. Integrity checks are now
+logged in the custody log too. Safety behaviour is unchanged (watermarks, generative off by default,
+offline, custody, disclaimer); no pipeline logic changed.
+
+**Verified:** 225 tests pass (9 new helper tests: banner words and roles, escaping, hash shortening,
+verdict and integrity texts, stepper words, custody filters, reopen and bad IDs). Headless Streamlit
+AppTest with a reopened development case (DEMO-1, from `me_walk_half.mp4`) rendered Analysis,
+Evidence output, Custody and Report without errors. Three screenshots (`docs/screenshots/`) were taken
+with the installed Edge through its DevTools protocol on 127.0.0.1; the Analysis one is cropped above
+the contact sheet so no face is committed. **Not verified:** nothing was clicked in a real browser
+(upload, Run analysis/recovery/demo, the generative toggle, the confidence slider, Verify after a real
+tampering, report download); keyboard-only navigation and screen-reader output were not tested; the
+contrast numbers were computed for the theme colours, not measured on rendered pages.
