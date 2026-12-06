@@ -1,15 +1,27 @@
 # ForensiFace
 
-A research project on trustworthy forensic face reconstruction from damaged CCTV footage.
+A research project on trustworthy forensic face reconstruction from damaged CCTV footage. Every
+step below is built and tested; the main hypothesis (multi-frame fusion improves identity over one
+upscaled frame) **failed** on held-out footage. Not sufficient for identification without expert
+review.
 
 - **Step 1:** a seeded CCTV damage simulator that produces damaged footage with aligned clean
   ground truth.
-- **Step 2:** face detection, tracking, quality scoring and best-frame selection.
+- **Step 2:** face detection, tracking, quality scoring and best-frame selection, frozen as
+  `selector-v1`. It abstains ("insufficient evidence") when no reliable face is found.
+- **Step 3:** the frozen selector on a second clip, and single-frame restoration baselines
+  (bicubic, GFPGAN, CodeFormer). The generative restorers lower identity similarity.
+- **Step 4:** multi-frame fusion. `fusion-v0` failed its pre-registration; `fusion-v1` passed on
+  the development clips, mostly by falling back to the single anchor frame.
+- **Step 5:** per-pixel confidence maps, `confidence-v0` (one hypothesis failed, one passed).
+- **Final test** (tag `final-v1`): pre-registered, run once on three held-out subjects. F1 (fusion
+  gain) **FAIL**; F2, F3, R1, C1 PASS. Report: `docs/final_results.md`.
+- **Recovery** of corrupted H.264/MP4 files, GOP by GOP (`recover-v0`).
+- **Dashboard** (tag `ui-v2.2`): a local-only Streamlit workstation with chain of custody,
+  watermarked outputs and an HTML report.
 
-- **Step 3:** a held-out clip for the frozen selector, and single-frame restoration baselines.
-- **Step 4:** multi-frame fusion, tested against a pre-registration. **Negative result.**
-
-Confidence maps and a dashboard are not built yet.
+Damage is simulated throughout; no real DVR footage or formats were tested. Data and consent rules:
+`docs/DATA_AND_ETHICS.md`.
 
 ## Quick start (5 minutes)
 
@@ -160,8 +172,13 @@ damage_video("data/raw/clip.mp4", "data/damaged", sim, preset="custom")
 ## Tests
 
 ```powershell
-pytest
+venv\Scripts\python -m pytest -q
 ```
+
+Tests that need model weights (`models/`), the restorer code (`third_party/`) or local clips skip
+themselves when those files are missing (7 tests); the recovery tests skip without `ffmpeg` on
+PATH. `.github/workflows/tests.yml` runs the same command on GitHub Actions: Ubuntu, Python 3.11,
+CPU-only builds of torch and onnxruntime, no secrets.
 
 ## Step 2: face detection and best-frame selection
 
@@ -425,7 +442,8 @@ without a new tag and a new run.
 - Weights: sharpness 0.25, frontalness 0.20, face_size 0.15, det_score 0.15, exposure 0.10,
   corruption 0.10; blockiness, sharpness_raw and embed_norm 0.
 - Gates and checks: `DEFAULT_GATES` and `CONSTANTS` in `src/forensiface/select/quality.py`.
-- K 8, minimum gap 3, track mode `evidence`.
+- K 8, minimum gap 3, track mode `evidence`. From Step 4 on, and in the dashboard, the same
+  frozen selector is run with K = 16.
 - Selection models (InsightFace `buffalo_l`), SHA-256:
   `det_10g.onnx` `5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91`,
   `w600k_r50.onnx` `4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43`.
@@ -448,10 +466,12 @@ corruption gate penalises 0 of 366 faces.
 
 **Known limitations**
 
-- One clip of one person. The source is backlit and WhatsApp-compressed.
+- Tuned and evaluated here on one clip of one person; the source is backlit and
+  WhatsApp-compressed. Step 3A adds a second clip of the same person, and the final test two
+  other people.
 - Thresholds were calibrated on the clip that is also used to evaluate: nose limit, evidence
   detector score, identity cosine, block border test, noise limit, crack detector settings.
-  Nothing has been validated on a second clip.
+  None was re-tuned on another clip; Step 3A shows what they do on a second one.
 - On `medium` the combined score ranks identity worse than the detector score alone.
 - The crack detector is a heuristic. On seed 42 `severe`, penalising cracks it now finds lowered
   the score's rank correlation with identity (0.37 to 0.26 against glintr100, most of it from the
@@ -464,8 +484,8 @@ corruption gate penalises 0 of 366 faces.
 - `severe` depends heavily on the seed: recall 0.01 to 0.27.
 - The evaluation model is a relative of the selector's model, and the ground truth is the same
   detector run on clean frames, not hand labels. Neighbouring frames are not independent samples.
-- Not tested: a second clip, real CCTV footage, several people, the `light` preset, CPU-only
-  runs, faces small enough to make `face_size` vary (it is constant on this clip).
+- Not tested: real CCTV footage, several people in one clip, the `light` preset, CPU-only
+  selection runs, faces small enough to make `face_size` vary (it is constant on this clip).
 
 ## Step 3A: the frozen selector on a second clip
 
@@ -623,7 +643,7 @@ same frames, which favours it; against the anchor reference it loses to bicubic 
 The clip 2 rise from k = 1 comes largely from runs whose anchor had no detectable face. No
 parameter was tuned after seeing results, and no photometric matching was tried.
 
-## Step 4b: `fusion-v1` (development round) - passes, mostly by falling back
+## Step 4b: `fusion-v1` (development round, frozen as tag `fusion-v1`) - passes, mostly by falling back
 
 Rules were committed before the first run (`docs/step4b_prereg.md`). Full tables, every variant and
 the fallback list: `docs/step4b_variants.md`. Clips 1 and 2 are a development set, not a test.
@@ -658,7 +678,7 @@ python scripts/summarize_step4b.py --runs (gi outputs/step4b/it1/clip*) --v0 out
     --out outputs/step4b/it1_summary
 ```
 
-## Step 5: evidence / confidence map - H5 fails, H6 passes
+## Step 5: evidence / confidence map (`confidence-v0`) - H5 fails, H6 passes
 
 Per-pixel maps from `src/forensiface/confidence/`: frames supporting the pixel, their spread, the
 disagreement between GFPGAN and CodeFormer, and the equal-weight rank average of the three.
@@ -681,12 +701,15 @@ python scripts/summarize_step5.py --runs (gi outputs/step5/runs/clip*) --out out
 
 ## Final test on untouched footage, paper tables, data rules
 
-Write and commit a pre-registration before this is run on any real footage. Read
-`docs/DATA_AND_ETHICS.md` first. The command (file names and labels are examples):
+**Done, once.** The final test was pre-registered in `docs/final_test_prereg.md` (tag
+`prereg-final`) before any held-out footage was processed. It was run once and scored (tag
+`final-v1`). The held-out clips must not be opened or run again. Any further footage needs consent
+recorded in `docs/DATA_AND_ETHICS.md` and a new pre-registration committed before it is processed.
+The command, as an example of its form:
 
 ```powershell
 python scripts/final_test.py --videos data/raw/clip3_original.mp4 data/raw/person2_original.mp4 `
-    --labels clip3 person2 --out outputs/final_test
+    data/raw/person3_original.mp4 --labels clip3 person2 person3 --out outputs/final_test
 ```
 
 It runs selection (K=16), the restorers, `fusion-v0`, `fusion-v1` and the confidence maps for
@@ -695,7 +718,7 @@ It runs selection (K=16), the restorers, `fusion-v0`, `fusion-v1` and the confid
 needs 3 of 4 cells on the development set needs 75% of the cells (rounded up) there.
 
 `python scripts/make_paper_tables.py --out outputs/paper_tables` writes CSV and LaTeX tables from
-the development-set results already in `outputs/`.
+the development-set results already in `outputs/`. It has not been run for the final test.
 
 Score a finished final test against `docs/final_test_prereg.md` (F1, F2, F3, R1, R2, C1; run from
 the repository root, `--out` must not exist):
@@ -732,20 +755,39 @@ held-out footage. Only 3 subjects, so all intervals rest on very few independent
 This adds `streamlit==1.68.0`. The `ffmpeg` binary is only needed to encode test streams
 (`tests/test_recover.py`, `scripts/eval_recovery.py`); the tests skip without it.
 
-**Run:** `venv\Scripts\streamlit run app\streamlit_app.py`. It binds to 127.0.0.1, telemetry is off
-(`.streamlit/config.toml`), and nothing in `src/forensiface/app/` uses the network (a test checks the
-imports and blocks sockets). Tabs: **Case** (ID, examiner, notes; the upload is copied to
-`evidence/<case>/` read-only with its SHA-256, the original is only read), **Recover**, **Analysis**
-(selector-v1 defaults, K=16: face timeline, contact sheet, stats; on abstention only "INSUFFICIENT
-EVIDENCE: no reliable face"), **Evidence output** (bicubic anchor, denoised anchor, fusion-v1 with its
-fallback status), **Confidence** (confidence-v0 overlay with a slider), **Demo** (damage a clean video
-and compare with the clean face), **Custody** (append-only JSONL, hash-chained; "Verify integrity"
-re-hashes every file and reports changed or missing ones) and **Report** (HTML; no PDF library is
-installed, print the HTML to PDF). GFPGAN and CodeFormer are off by default; when on, every output
-carries "AI-GENERATED DETAIL - MAY NOT MATCH THE REAL PERSON". Every exported image carries "ENHANCED -
-NOT ORIGINAL EVIDENCE". The confidence map needs the restorers' disagreement, so they run internally;
-their images are not shown or exported unless enabled. Outputs go to `outputs/cases/<case>/`
-(git-ignored: they hold faces).
+**Run:** `run_dashboard.bat` (or `venv\Scripts\python -m streamlit run app\streamlit_app.py`), then
+open http://127.0.0.1:8501. It binds to 127.0.0.1, telemetry is off (`.streamlit/config.toml`), and
+nothing in `src/forensiface/app/` uses the network (a test checks the imports and blocks sockets).
+The one exception is outside the dashboard code: InsightFace downloads `buffalo_l` on the first
+detection if `models/buffalo_l/` is missing, so fetch it beforehand (Quick start, step 3). Layout
+and colours follow `docs/DESIGN.md`; screenshot review rounds are in `docs/UI_REVIEW.md`. Current
+version: tag `ui-v2.2`. Four tabs:
+
+- **Workstation.** A header strip shows case, examiner, short SHA-256 with a copy button and the
+  integrity word (VERIFIED / NOT VERIFIED / MISMATCH) with a Verify button. Below it, a verdict line
+  (PASS with the best frame by score, or STOP "insufficient evidence"). A processing-chain rail
+  lists Ingest, Recover, Detect/Track, Select, Fuse, Confidence and Report, each with its state
+  (done / ready / skipped / locked), its parameters and a Snapshot button. The viewer changes with
+  the chosen step: original frame, recovery report, detection box, selected frames, A/B compare of
+  the original anchor against an output with zoom, the viridis confidence map or hatched overlay,
+  and the report. An inspector shows measured values, an assistant note and examiner notes/tags
+  (logged). A face-presence timeline sits at the bottom: label by colour, bar height and pattern,
+  with selected-frame marks and the current frame. Selection uses selector-v1 defaults with
+  K = 16. On abstention nothing is fused or shown as a face. Fuse builds the bicubic anchor, the
+  denoised anchor and fusion-v1 with its fallback status. The report is HTML only: no PDF library
+  is installed, so print the HTML to PDF.
+- **Custody.** The append-only, hash-chained JSONL ledger with filter and sort. "Verify integrity"
+  re-hashes every logged file and reports changed or missing ones.
+- **Case.** Open a case (ID, examiner, notes, evidence upload, copied to `evidence/<case>/`
+  read-only with its SHA-256; the original is only read), reopen or close one. With a case open,
+  it also shows the chain states, exports and latest custody entries.
+- **Demo.** Damages a CLEAN video with the simulator, runs the chain and compares with the clean
+  face. Training only, with its own log in `outputs/demo/`.
+
+GFPGAN and CodeFormer are off by default. When on, every output carries "AI-GENERATED DETAIL - MAY
+NOT MATCH THE REAL PERSON". Every exported image carries "ENHANCED - NOT ORIGINAL EVIDENCE". The
+confidence map needs the restorers' disagreement, so they run internally; their images are not shown
+or exported unless enabled. Outputs go to `outputs/cases/<case>/` (git-ignored: they hold faces).
 
 **Recovery** (`src/forensiface/recover/`): `corrupt.py` damages a file with a seed (truncate, zero the
 header, destroy the MP4 index, flip bytes, zero blocks, delete chunks); `recover.py` finds the NAL
@@ -756,7 +798,8 @@ its index is read by scanning for length-prefixed NAL units. Evaluation on the d
 data/raw/me_walk_half.mp4 --work outputs/recover_eval --report docs/recovery_eval.md`.
 
 **Frozen:** `selector-v1`, `fusion-v1`, `confidence-v0` (plus `prereg-final`, `scoring-v1`,
-`dashboard-v0`, `recover-v0`). `git diff selector-v1 -- src/forensiface/select
+`final-v1`, `dashboard-v0`, `recover-v0`). The UI tags `ui-v1`, `ui-v2`, `ui-v2.1` and `ui-v2.2`
+change presentation only. `git diff selector-v1 -- src/forensiface/select
 src/forensiface/detect src/forensiface/damage` must print nothing. The dashboard calls the frozen
 code; for real evidence (no clean video) it runs fusion-v1's functions on the damaged crops itself.
 
@@ -764,11 +807,16 @@ code; for real evidence (no clean video) it runs fusion-v1's functions on the da
 back to a single frame in most development runs; restorers can change identity; the custody log is
 tamper-evident, not tamper-proof (keep its head hash elsewhere); recovery: an MP4 without in-band
 SPS/PPS cannot be decoded once its index is gone, decoded frames can hold concealed damage, time gaps
-from lost GOPs are not represented, only one encoder setting was tested. The pre-registered final test
-was run on 3 subjects and its main criterion F1 fails (`docs/final_results.md`). Not sufficient for identification without
-expert review.
+from lost GOPs are not represented, only one encoder setting was tested. Damage is simulated only,
+and no real DVR formats were tested (proprietary containers, H.265, MJPEG). The pre-registered final
+test was run on 3 subjects and its main criterion F1 fails (`docs/final_results.md`). The dashboard
+has only been checked on one Windows laptop. Not sufficient for identification without expert
+review.
 
 **Licences** (checked against the files on 2026-12-06, details and unverified items in
-`docs/DATA_AND_ETHICS.md`): InsightFace code MIT, its pretrained models and CodeFormer
-(S-Lab 1.0) are **non-commercial research only**; GFPGAN is Apache-2.0 but ships third-party
-components under other terms, some non-commercial.
+`docs/DATA_AND_ETHICS.md`): InsightFace code MIT, its pretrained models (`buffalo_l`, glintr100) and
+CodeFormer (S-Lab 1.0) are **non-commercial research only**. GFPGAN is Apache-2.0 but ships
+third-party components under other terms, some non-commercial. LPIPS BSD-2. Streamlit Apache-2.0.
+OpenCV MIT, with an LGPL 2.1 FFmpeg inside. The model weights are downloaded by the scripts and are
+not in this repository. The sample clip `data/sample/sample_no_face.mp4` is generated by
+`scripts/make_sample_clip.py` and shows no person.
