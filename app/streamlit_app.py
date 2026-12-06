@@ -1,16 +1,20 @@
-"""Forensic face-enhancement dashboard. Local only: no network calls, no telemetry, no uploads.
+"""ForensiFace workstation (docs/DESIGN.md). Local only: no network calls, no telemetry, no uploads.
 
     C:/forensiface/venv/Scripts/python -m streamlit run app/streamlit_app.py   (or run_dashboard.bat)
 
 The logic is in src/forensiface/app/; this file is the page. The frozen pipeline (selector-v1,
-fusion-v1, confidence-v0) is called, never changed. Deep links: ?case=<ID>&step=<analysis|...>.
+fusion-v1, confidence-v0) is called, never changed. Links: ?case=<ID>&screen=workstation&step=fuse.
 """
 
+import csv
+import html as escape
 import json
 import runpy
 from datetime import datetime, timezone
 from pathlib import Path
 
+import cv2
+import numpy as np
 import pandas as pd
 import streamlit as st
 
@@ -18,19 +22,22 @@ from forensiface.app import analysis, enhance, evidence, report, ui
 from forensiface.app.custody import CaseLog
 from forensiface.app.version import software_version
 from forensiface.app.watermark import AI_GENERATED, ENHANCED, export_image, stamp
+from forensiface.confidence.maps import overlay
 from forensiface.detect.detector import PROJECT_ROOT
 from forensiface.recover import recover
 
 DEMO_CLIP = PROJECT_ROOT / "data" / "raw" / "me_walk_half.mp4"
+SCREENS = {"workstation": "Workstation", "custody": "Custody", "case": "Case", "demo": "Demo"}
 GENERATIVE_HELP = ("GFPGAN and CodeFormer invent plausible facial detail. Their output can look "
-                   "convincing and belong to another person. Off by default; when on, every output "
-                   "is stamped: " + AI_GENERATED)
+                   "convincing and belong to another person. Off by default; when on, every output is "
+                   "stamped: " + AI_GENERATED)
 
-st.set_page_config(page_title="ForensiFace", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="ForensiFace", layout="wide", initial_sidebar_state="collapsed")
 st.markdown(ui.CSS, unsafe_allow_html=True)
 
 
-@st.cache_resource(show_spinner="Loading the recognition model (once per session)...")
+# ---------------------------------------------------------------- plumbing
+@st.cache_resource(show_spinner="Loading the recognition model (once per session)")
 def get_embedder():
     return enhance.embedder()
 
@@ -42,6 +49,23 @@ def gpu_name() -> str:
     except ImportError:
         return "unknown"
     return torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none (CPU)"
+
+
+@st.cache_data(max_entries=48, show_spinner=False)
+def video_frame(path: str, source_index: int):
+    capture = cv2.VideoCapture(path)
+    capture.set(cv2.CAP_PROP_POS_FRAMES, source_index)
+    ok, frame = capture.read()
+    capture.release()
+    return cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) if ok else None
+
+
+@st.cache_data(show_spinner=False)
+def video_info(path: str) -> tuple[int, float]:
+    capture = cv2.VideoCapture(path)
+    info = int(capture.get(cv2.CAP_PROP_FRAME_COUNT)), float(capture.get(cv2.CAP_PROP_FPS) or 0)
+    capture.release()
+    return info
 
 
 def now() -> str:
@@ -56,14 +80,18 @@ def show(status: tuple[str, str, str], where=st) -> None:
     html(ui.banner(*status), where)
 
 
+def section(text: str, where=st) -> None:
+    html(f'<div class="ff-section">{escape.escape(text)}</div>', where)
+
+
 def case() -> dict | None:
     return st.session_state.get("case")
 
 
 def need_case() -> dict | None:
     if not case():
-        st.info("Open a case in the Case tab first. Nothing here runs without a case, so every "
-                "action lands in a custody log.")
+        st.info("Open a case in the Case tab first: enter a case ID and your name and add the evidence "
+                "file, or reopen an existing case. Every action is then logged.")
     return case()
 
 
@@ -80,7 +108,7 @@ def verify(c: dict) -> None:
     """Re-hash every logged file; the check itself is logged too."""
     log = log_of(c)
     result = log.verify()
-    c["integrity"], c["integrity_time"] = result, datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
+    c["integrity"], c["integrity_time"] = result, datetime.now(timezone.utc).strftime("%H:%M UTC")
     log.record("verify_integrity", parameters={"ok": result["ok"], "problems": len(result["problems"]),
                                                "files_checked": result["files_checked"]})
 
@@ -100,209 +128,21 @@ def open_from_url() -> None:
             st.error(f"Could not reopen case {wanted!r}: {error}")
 
 
-def reopen_selected() -> None:
-    chosen = st.session_state.get("reopen_choice")
-    if chosen:
-        try:
-            start_case(ui.reopen(chosen))
-        except (ValueError, OSError) as error:
-            st.session_state.reopen_error = str(error)
-
-
-# ---------------------------------------------------------------- sidebar
-def sidebar(current: str | None) -> None:
-    side = st.sidebar
-    side.markdown("### ForensiFace")
-    side.markdown("**Local only.** Offline, no telemetry, nothing uploaded.")
-    c = case()
-    if c:
-        side.caption("Case")
-        side.text(f"{c['case_id']}  (examiner: {c['examiner']})")
-        side.caption(f"Evidence SHA-256 {ui.short_hash(c['sha256'])} (full value, copyable):")
-        side.code(c["sha256"], language=None, wrap_lines=True)
-        show(ui.integrity(c.get("integrity")), side)
-        if c.get("integrity_time"):
-            side.caption(f"Last checked {c['integrity_time']}")
-        if side.button("Verify integrity now", key="verify_side", width="stretch",
-                       help="Re-hash every file in the custody log and check the log's hash chain."):
-            verify(c)
-            st.rerun()
-    else:
-        side.caption("No case open.")
-        cases = ui.list_cases()
-        if cases:
-            side.selectbox("Reopen an existing case", cases, index=None, key="reopen_choice",
-                           placeholder="Choose a case", on_change=reopen_selected,
-                           help="Reads the case's custody log; nothing is changed except that the "
-                                "integrity check is logged.")
-        if st.session_state.get("reopen_error"):
-            side.error(st.session_state.pop("reopen_error"))
-    side.caption("Workflow")
-    html(ui.stepper_html(ui.step_states(c), current), side)
-    with side.expander("System"):
-        version = software_version()
-        st.text(f"Commit {version['commit'][:10]}\nTags {', '.join(version['tags']) or '-'}")
-        st.text("Frozen: " + ", ".join(version["frozen"]))
-        st.text(f"GPU: {gpu_name()}")
-    side.caption(report.SENTENCE)
-
-
-def first_run_help() -> None:
-    with st.expander("How this works (first run)", expanded=not case()):
-        st.markdown(
-            "1. **Case**: enter a case ID and your name, upload the evidence. It is copied read-only "
-            "into `evidence/<case>/` and hashed; the original is only read.\n"
-            "2. **Recover** (only for damaged files): rebuilds what can be decoded.\n"
-            "3. **Analysis**: finds and scores faces; says RELIABLE FACE FOUND or INSUFFICIENT "
-            "EVIDENCE.\n"
-            "4. **Evidence output**: bicubic anchor, denoised anchor and multi-frame fusion. "
-            "Generative restorers stay off unless you turn them on.\n"
-            "5. **Confidence**: marks the pixels the system trusts least.\n"
-            "6. **Custody**: every action is logged; *Verify integrity* re-hashes every file.\n"
-            "7. **Report**: an HTML report with hashes, methods, limitations.\n\n"
-            f"Every image marked **{ENHANCED}** is processed output, not evidence. "
-            f"**{report.SENTENCE}**")
-
-
-# ---------------------------------------------------------------- tabs
-def tab_case() -> None:
-    c = case()
-    if c:
-        show(("ok", f"CASE {c['case_id']} OPEN", "The evidence copy is read-only; the original was "
-              "only read. Its hash is in the sidebar and in the custody log."))
-        st.text(f"Examiner: {c['examiner']}\nNotes: {c.get('notes') or '-'}\nEvidence copy: {c['video']}")
-        st.caption("SHA-256 of the evidence copy")
-        st.code(c["sha256"], language=None, wrap_lines=True)
-        if st.button("Close case (all files are kept)", key="close_case"):
-            del st.session_state["case"]
-            st.query_params.clear()
-            st.rerun()
-        return
-    st.subheader("Open a case")
-    left, right = st.columns(2)
-    case_id = left.text_input("Case ID", help="Letters, digits, '_', '-' and '.', up to 64 characters. "
-                                              "Used as the folder name.")
-    examiner = right.text_input("Examiner name", help="Recorded in the custody log and the report.")
-    if case_id and not evidence.CASE_ID.match(case_id):
-        left.error("Use letters, digits, '_', '-' or '.', starting with a letter or digit.")
-    notes = st.text_area("Notes", help="Free text for the report (source, request, context).")
-    upload = st.file_uploader("Evidence video", type=["mp4", "avi", "mov", "mkv", "m4v", "h264", "264"],
-                              help="Copied into evidence/<case>/ as a read-only file and hashed. "
-                                   "Nothing leaves this computer.")
-    ready = bool(case_id and evidence.CASE_ID.match(case_id) and examiner and upload)
-    if st.button("Open case and store evidence", disabled=not ready, type="primary"):
-        with st.spinner("Copying the evidence and hashing it..."):
-            try:
-                made = evidence.ingest_bytes(upload.getvalue(), upload.name, case_id, examiner, notes)
-            except FileExistsError:
-                st.error(f"Case {case_id} already holds a file called {upload.name}. Evidence is never "
-                         "overwritten: reopen the case from the sidebar or pick a new case ID.")
-                return
-            except (ValueError, OSError) as error:
-                st.error(f"Could not open the case: {error}")
-                return
-        _, work = evidence.case_dirs(case_id)
-        start_case({"case_id": case_id, "examiner": examiner, "notes": notes, "video": made["path"],
-                    "sha256": made["sha256"], "work": work, "log": made["log"], "exports": [],
-                    "outputs": {}})
-        st.rerun()
-    if not ready:
-        st.caption("Fill in the case ID, your name and the evidence file to continue.")
-
-
-def tab_recover() -> None:
-    c = need_case()
-    if not c:
-        return
-    st.write("Only for damaged recordings (lost tail, destroyed header or index, flipped or missing "
-             "bytes). Finds the H.264 data, cuts it into GOPs, decodes each on its own and skips the "
-             "ones that cannot be decoded. Works on a copy; the evidence file is only read.")
-    out = c["work"] / "recovery"
-    if not out.exists():
-        st.caption("No recovery run yet. Skip this step if the video plays normally.")
-        if st.button("Run recovery", key="run_recovery", help="Writes recovered.h264 and a report; both "
-                     "hashes go to the custody log."):
-            bar = st.progress(0.1, "Copying the file and scanning for H.264 units...")
-            try:
-                recover.recover(c["video"], out, log_of(c))
-            except OSError as error:
-                st.error(f"Recovery could not run: {error}")
-                return
-            bar.progress(1.0, "Recovery finished")
-            st.rerun()
-        return
-    found = json.loads((out / "recovery_report.json").read_text(encoding="utf-8"))
-    if not found["frames_recovered"]:
-        show(("stop", "NOTHING RECOVERED", " ".join(found["notes"][:1])))
-    else:
-        kind = "ok" if found["gops_partial"] == found["gops_undecodable"] == 0 else "warn"
-        show((kind, f"RECOVERED {found['frames_recovered']} OF {found['frames_expected']} PICTURES",
-              f"{found['gops_ok']} intact, {found['gops_partial']} partial and "
-              f"{found['gops_undecodable']} undecodable GOPs. The Analysis tab uses the recovered stream."))
-        c["analysis_source"] = Path(found["recovered_stream"])
-    cols = st.columns(4)
-    cols[0].metric("Format", found["format"])
-    cols[1].metric("SPS / PPS found", f"{'yes' if found['sps_found'] else 'no'} / "
-                                      f"{'yes' if found['pps_found'] else 'no'}")
-    cols[2].metric("GOPs", len(found["gops"]))
-    cols[3].metric("Bytes outside GOPs", f"{found['bytes_outside_gops']:,}")
-    for note in found["notes"]:
-        st.caption(note)
-    st.dataframe(pd.DataFrame(found["gops"]), width="stretch", hide_index=True)
-
-
-def tab_analysis() -> None:
-    c = need_case()
-    if not c:
-        return
+def load(c: dict) -> tuple[dict | None, dict | None, list, dict | None]:
+    """(analysis summary, selection.json, frame rows, recovery report) of the case, from disk."""
     run_dir = c["work"] / "analysis"
-    if not run_dir.exists():
-        st.write("Runs the frozen selector (selector-v1, default settings, K = 16): finds the face in "
-                 "every frame, rejects false faces, scores quality and keeps the best 16 frames.")
-        if c.get("analysis_source"):
-            st.caption("Input: the recovered stream from the Recover tab.")
-        st.caption("Not run yet. A 720p clip takes a few minutes.")
-        if st.button("Run analysis", key="run_analysis", type="primary"):
-            bar = st.progress(0.1, "Stage 1 of 2: detecting, tracking and scoring faces in every frame...")
-            try:
-                analysis.run_selection(c.get("analysis_source", c["video"]), run_dir, log_of(c))
-            except analysis.AnalysisError as error:
-                st.error(f"The analysis stopped: {error}. The evidence was not changed; check that the "
-                         "file is a video (or run Recover first).")
-                return
-            bar.progress(1.0, "Stage 2 of 2: done")
-            st.rerun()
-        return
-    found = analysis.load_analysis(run_dir)
-    c["analysis"], c["run_dir"] = found, run_dir
-    show(ui.verdict(found))
-    stats, counts = found["stats"], found["counts"]
-    cols = st.columns(4)
-    cols[0].metric("Frames", stats["frames_total"])
-    cols[1].metric("With a face", counts["face"])
-    cols[2].metric("Rejected false faces", counts["rejected false face"],
-                   help="Detections that did not match the tracked person (identity, landmarks, motion).")
-    cols[3].metric("Selected", stats["selected"])
-    st.markdown("**Face timeline** (left = start of the video)")
-    st.image(analysis.timeline_image(found["labels"]), width="stretch",
-             alt="Timeline of the video, one colour per frame: " +
-                 ", ".join(f"{k}: {v} frames" for k, v in counts.items()))
-    st.caption("Legend: green = face, grey = no face, orange = rejected false face, red = abstained. "
-               "Counts: " + ", ".join(f"{k} {v}" for k, v in counts.items()) + ".")
-    with st.expander("Detection details"):
-        st.json(stats)
-    if found["abstained"]:
-        return
-    if found["contact_sheet"] and not c.get("contact_sheet"):
-        c["contact_sheet"] = export_image(
-            c["work"] / "exports" / f"contact_sheet_{now()}.png", read_png(found["contact_sheet"]),
-            log_of(c), "export_contact_sheet")
-        c["exports"].append(("Selected frames", c["contact_sheet"]))
-    if c.get("contact_sheet"):
-        st.markdown("**Selected frames**")
-        html(ui.tag(ENHANCED))
-        st.image(str(c["contact_sheet"]), width="stretch",
-                 alt="Contact sheet of the 16 selected frames, cropped from the evidence and stamped")
+    found = selection = recovery = None
+    rows = []
+    if run_dir.exists() and (run_dir / "selection.json").is_file():
+        found = analysis.load_analysis(run_dir)
+        selection = json.loads((run_dir / "selection.json").read_text(encoding="utf-8"))
+        with open(run_dir / "frame_scores.csv", encoding="utf-8") as handle:
+            rows = list(csv.DictReader(handle))
+        c["analysis"], c["run_dir"] = found, run_dir
+    report_file = c["work"] / "recovery" / "recovery_report.json"
+    if report_file.is_file():
+        recovery = json.loads(report_file.read_text(encoding="utf-8"))
+    return found, selection, rows, recovery
 
 
 def original_crop(c: dict):
@@ -311,130 +151,552 @@ def original_crop(c: dict):
     return c["original_crop"]
 
 
-def enhanced_view(title: str, path: Path, column) -> None:
-    with column:
-        for label in ui.image_labels("(generative)" in title):
-            html(label)
-        st.image(str(path), caption=title, width="stretch",
-                 alt=f"{title}, stamped {ENHANCED}")
+# ---------------------------------------------------------------- header strip
+def header(c: dict) -> None:
+    kind, word = ui.integrity_word(c.get("integrity"))
+    with st.container(key="header"):
+        cols = st.columns([1.2, 1.9, 2.4, 0.8, 2.2, 0.9], vertical_alignment="center")
+        html(f'<p class="ff-hdr">Case <b class="ff-mono">{escape.escape(c["case_id"])}</b></p>', cols[0])
+        html(f'<p class="ff-hdr">Examiner <b>{escape.escape(c["examiner"])}</b></p>', cols[1])
+        html(f'<p class="ff-hdr">SHA-256 <span class="ff-mono">{ui.short_hash(c["sha256"])}</span></p>',
+             cols[2])
+        with cols[3].popover("Copy", help="Full SHA-256 of the read-only evidence copy"):
+            st.code(c["sha256"], language=None, wrap_lines=True)
+        checked = f' <span class="ff-mono">{c["integrity_time"]}</span>' if c.get("integrity_time") else ""
+        html(f'<p class="ff-hdr">Integrity <span class="ff-word {ui.WORD_CLASS[kind]}">{word}</span>'
+             f'{checked}</p>', cols[4])
+        if cols[5].button("Verify", key="verify_header",
+                          help="Re-hash every logged file and check the log's hash chain."):
+            verify(c)
+            st.rerun()
 
 
-def tab_output() -> None:
+# ---------------------------------------------------------------- workstation
+def workstation() -> None:
     c = need_case()
     if not c:
         return
-    if not c.get("analysis"):
-        st.info("Run the analysis first: the evidence output is built from its selected frames.")
+    found, selection, rows, recovery = load(c)
+    best = (selection or {}).get("selected", [None])[0] if found and not found["abstained"] else None
+    html(ui.verdict_html(found, best))
+    states = ui.chain_states(c, found)
+    params = ui.chain_params(c, selection, recovery)
+    keys = [k for k, _ in ui.CHAIN]
+    wanted = st.query_params.get("step")
+    if wanted in keys and "chain_step" not in st.session_state:
+        st.session_state.chain_step = wanted
+    total = len(rows) or video_info(str(c["video"]))[0]
+    st.session_state.setdefault("frame", best["index"] if best else 0)
+    st.session_state.frame = min(st.session_state.frame, max(total - 1, 0))
+    rail, centre, side = st.columns([2.2, 6.3, 3.0], gap="medium")
+    with rail:
+        step = chain_rail(c, states, params)
+    with centre:
+        viewer(step, c, found, selection, rows, recovery)
+    with side:
+        inspector(step, c, found, selection, rows, params)
+    timeline(c, found, selection, rows)
+
+
+def chain_rail(c: dict, states: dict, params: dict) -> str:
+    names = dict(ui.CHAIN)
+    with st.container(key="rail"):
+        section("Processing chain")
+        step = st.radio("Processing chain", [k for k, _ in ui.CHAIN], key="chain_step",
+                        label_visibility="collapsed",
+                        format_func=lambda k: f"{[x for x, _ in ui.CHAIN].index(k) + 1}. {names[k]}  "
+                                              f"[{states[k]}]")
+        section(f"Parameters: {names[step]}")
+        html(ui.kv_table(list(params[step].items()), ui.PARAM_HELP))
+        with st.expander("Parameters of every step"):
+            for key, name in ui.CHAIN:
+                html(f'<div class="ff-hdr"><b>{escape.escape(name)}</b></div>'
+                     + ui.kv_table(list(params[key].items()), ui.PARAM_HELP))
+        if st.button("Snapshot", key="snapshot", width="stretch",
+                     help="Save the chain's parameters and states as JSON in the case folder and log it."):
+            path = ui.snapshot(c, params, states, log_of(c), now())
+            st.success(f"Saved {path.name}")
+    return step
+
+
+def viewer(step: str, c: dict, found, selection, rows, recovery) -> None:
+    {"ingest": view_ingest, "recover": view_recover, "detect": view_detect, "select": view_select,
+     "fuse": view_fuse, "confidence": view_confidence, "report": view_report}[step](
+        c, found, selection, rows, recovery)
+
+
+def frame_caption(index: int, rows: list, fps: float) -> str:
+    source = int(rows[index]["source_index"]) if rows else index
+    return f"Frame #{index} (source {source})" + (f", t = {source / fps:.2f} s" if fps else "")
+
+
+def view_ingest(c, found, selection, rows, recovery) -> None:
+    section("Viewer: evidence frame (original)")
+    index = st.session_state.frame
+    source = int(rows[index]["source_index"]) if rows else index
+    frame = video_frame(str(c.get("analysis_source", c["video"])), source)
+    html(ui.tag("ORIGINAL - evidence frame, not processed", original=True))
+    if frame is None:
+        st.warning(f"Frame {source} cannot be read from the evidence copy.")
         return
-    if c["analysis"]["abstained"]:
-        show(ui.verdict(c["analysis"]))
+    st.image(frame, caption=frame_caption(index, rows, video_info(str(c["video"]))[1]), width="stretch",
+             alt=f"Original evidence frame {source}")
+
+
+def view_recover(c, found, selection, rows, recovery) -> None:
+    section("Viewer: recovery report")
+    if recovery is None:
+        if found:
+            st.write("Skipped: the evidence decoded normally, so it was analysed directly.")
+        else:
+            st.write("Run this only if the video does not play, stops early, or is a raw .h264 dump. "
+                     "Otherwise go to Detect/Track.")
+        if st.button("Run recovery", key="run_recovery",
+                     help="Works on a copy; writes recovered.h264 and a report; logs both hashes."):
+            with st.spinner("Scanning for H.264 units, splitting into GOPs, decoding each GOP"):
+                try:
+                    recover.recover(c["video"], c["work"] / "recovery", log_of(c))
+                except OSError as error:
+                    st.error(f"Recovery could not run: {error}")
+                    return
+            st.rerun()
         return
-    generative = st.toggle("Generative restorers (GFPGAN, CodeFormer)", value=False, help=GENERATIVE_HELP)
-    if generative:
-        show(("ai", AI_GENERATED, "You turned on generative restorers. Their outputs are invented "
-              "detail, stamped as such in the images and in the report."))
-    if st.button("Build evidence output", key="build_output", type="primary",
-                 help="Bicubic anchor, denoised anchor and fusion-v1 from the selected frames."):
-        log, bar = log_of(c), st.progress(0.05, "Stage 1 of 4: reading the selected frames...")
-        crops, quality, front = enhance.selected_crops(c["run_dir"])
-        bar.progress(0.25, "Stage 2 of 4: fusing frames (fusion-v1) and checking for fallback...")
-        result = enhance.enhance_crops(crops, quality, front, get_embedder())
-        c["enhanced"], c["generative"], c["original_crop"] = result, generative, crops[0]
-        c["fallback"] = result["fallback"]
-        tag, params = now(), {"fallback": result["fallback"], "frames_used": result["frames_used"]}
-        outputs = {"Anchor frame (bicubic)": ("anchor_bicubic", result["anchor_bicubic"], False),
-                   "Denoised anchor": ("denoised_anchor", result["denoised_anchor"], False),
-                   "fusion-v1 result": ("fusion_v1", result["fused_v1"], False)}
-        if generative:
-            bar.progress(0.5, "Stage 3 of 4: running the generative restorers...")
+    kind = "ok" if recovery["frames_recovered"] and not recovery["gops_undecodable"] else \
+        ("warn" if recovery["frames_recovered"] else "stop")
+    show((kind, f"{recovery['frames_recovered']} OF {recovery['frames_expected']} PICTURES RECOVERED",
+          f"{recovery['gops_ok']} GOPs intact, {recovery['gops_partial']} partial, "
+          f"{recovery['gops_undecodable']} undecodable. " + " ".join(recovery["notes"][:1])))
+    if recovery.get("recovered_stream"):
+        c["analysis_source"] = Path(recovery["recovered_stream"])
+    st.dataframe(pd.DataFrame(recovery["gops"]), width="stretch", hide_index=True)
+
+
+def view_detect(c, found, selection, rows, recovery) -> None:
+    section("Viewer: original frame with the detection (annotation)")
+    if not found:
+        st.write("Not run. Detect/Track finds the face in every frame, tracks one identity and then "
+                 "selects the best 16 frames (selector-v1). About 2 minutes for this clip length.")
+        if st.button("Run detection and selection", key="run_analysis"):
+            bar = st.progress(0.1, "Detecting, tracking and scoring faces in every frame")
             try:
-                for name, image in enhance.restorer_outputs(crops[0]).items():
-                    outputs[f"{name} (generative)"] = (name, image, True)
-            except (OSError, FileNotFoundError) as error:
-                st.error(f"Generative restorers unavailable: {error}")
-        bar.progress(0.8, "Stage 4 of 4: stamping and exporting every image...")
-        c["outputs"] = {}
-        for title, (name, image, ai) in outputs.items():
-            path = export_image(c["work"] / "exports" / f"{name}_{tag}.png", image, log,
-                                f"export_{name}", ai=ai, parameters=params)
-            c["outputs"][title] = path
-            c["exports"].append((title, path))
-        bar.progress(1.0, "Done")
-    if not c.get("outputs"):
-        st.caption("Nothing built yet.")
+                analysis.run_selection(c.get("analysis_source", c["video"]), c["work"] / "analysis", log_of(c))
+            except analysis.AnalysisError as error:
+                st.error(f"Stopped: {error}. The evidence was not changed. If the file does not play, run "
+                         "Recover first.")
+                return
+            bar.progress(1.0, "Done")
+            st.rerun()
         return
-    e = c.get("enhanced")
-    show(ui.fallback(c.get("fallback"), e and e["frames_used"], e and e["frames_available"]))
-    view = st.segmented_control("View", ["Side by side", "Original only", "Enhanced only"],
-                                default="Side by side", key="view",
-                                help="Compare the damaged anchor frame with one enhanced output.")
-    chosen = st.selectbox("Enhanced output to compare", list(c["outputs"]), key="compare_with",
-                          index=min(2, len(c["outputs"]) - 1))
-    left, right = st.columns(2) if view == "Side by side" else (st.container(), st.container())
-    if view in ("Side by side", "Original only", None):
+    index = st.session_state.frame
+    row = rows[index]
+    frame = video_frame(str(c.get("analysis_source", c["video"])), int(row["source_index"]))
+    if frame is None:
+        st.warning("This frame cannot be read from the evidence copy.")
+        return
+    box = [float(row[k]) for k in ("x1", "y1", "x2", "y2")] if row.get("x1") else None
+    label = found["labels"][index]
+    html(ui.tag(f"ORIGINAL FRAME + DETECTION BOX (annotation, not evidence) - {label}"))
+    picture = cv2.cvtColor(ui.annotate(cv2.cvtColor(frame, cv2.COLOR_RGB2BGR), box, label), cv2.COLOR_BGR2RGB)
+    st.image(picture, caption=frame_caption(index, rows, video_info(str(c["video"]))[1]), width="stretch",
+             alt=f"Frame {index} with the detection box labelled {label}")
+
+
+def view_select(c, found, selection, rows, recovery) -> None:
+    section("Viewer: selected frame (detection on the left, selected crop on the right)")
+    if not found:
+        st.write("Locked: run Detect/Track first.")
+        return
+    if found["abstained"]:
+        show(ui.verdict(found))
+        return
+    chosen = st.selectbox("Selected frame", selection["selected"], key="selected_frame",
+                          format_func=lambda s: f"#{s['index']}  score {s['score']:.3f}",
+                          help="The 16 kept frames, best first. The first is the anchor for fusion.")
+    left, right = st.columns(2)
+    row = rows[chosen["index"]]
+    frame = video_frame(str(c.get("analysis_source", c["video"])), int(row["source_index"]))
+    if frame is not None:
         with left:
+            html(ui.tag("ORIGINAL FRAME + DETECTION BOX (annotation)"))
+            box = [float(row[k]) for k in ("x1", "y1", "x2", "y2")] if row.get("x1") else None
+            st.image(cv2.cvtColor(ui.annotate(cv2.cvtColor(frame, cv2.COLOR_RGB2BGR), box, "face"),
+                                  cv2.COLOR_BGR2RGB), width="stretch", alt=f"Frame {chosen['index']} with box")
+    crop = c["run_dir"] / "crops" / f"frame_{chosen['index']:06d}_512.png"
+    if crop.is_file():
+        with right:
             html(ui.tag(ui.ORIGINAL, original=True))
-            st.image(original_crop(c)[..., ::-1], caption="Damaged anchor frame (selected frame 1)",
-                     width="stretch", alt="The damaged anchor frame as cropped from the evidence")
-    if view in ("Side by side", "Enhanced only", None):
-        enhanced_view(chosen, c["outputs"][chosen], right)
-    with st.expander("All outputs"):
-        for column, (title, path) in zip(st.columns(len(c["outputs"])), c["outputs"].items()):
-            enhanced_view(title, path, column)
+            st.image(read_png(crop)[..., ::-1], width="stretch",
+                     alt=f"Aligned crop of selected frame {chosen['index']}, not enhanced")
+    if c.get("contact_sheet") is None and found.get("contact_sheet"):
+        c["contact_sheet"] = export_image(c["work"] / "exports" / f"contact_sheet_{now()}.png",
+                                          read_png(found["contact_sheet"]), log_of(c), "export_contact_sheet")
+        c["exports"].append(("Selected frames", c["contact_sheet"]))
+    with st.expander("All 16 selected frames (stamped contact sheet)"):
+        html(ui.tag(ENHANCED))
+        st.image(str(c["contact_sheet"]), width="stretch", alt="Contact sheet of the selected frames, stamped")
 
 
-def tab_confidence() -> None:
+def view_fuse(c, found, selection, rows, recovery) -> None:
+    section("Viewer: original anchor (A) against the output (B)")
+    if not found or found["abstained"]:
+        st.write("Locked: needs a selection with a reliable face.")
+        return
+    if not c.get("outputs"):
+        st.write("Builds the bicubic anchor, the denoised anchor and the fusion-v1 result from the 16 "
+                 "selected frames. Every image is stamped and logged.")
+        generative = st.toggle("Also run generative restorers (GFPGAN, CodeFormer)", value=False,
+                               help=GENERATIVE_HELP, key="generative")
+        if generative:
+            show(("ai", AI_GENERATED, "Generative restorers are on. Their outputs are invented detail "
+                  "and are stamped as such in the images and the report."))
+        if st.button("Build output", key="build_output"):
+            build_output(c, generative)
+            st.rerun()
+        return
+    if c.get("fallback") is None:
+        show(("info", "FALLBACK STATUS NOT RECORDED", "These outputs were exported before the fallback "
+              "status was logged. Rebuild to record it; the old files stay in the case folder."))
+        if st.button("Rebuild output", key="rebuild_output"):
+            build_output(c, False)
+            st.rerun()
+    else:
+        show(ui.fallback(c["fallback"], c.get("frames_used"), (c.get("enhanced") or {}).get("frames_available")))
+    a, b, z = st.columns([2.2, 2.4, 1.6])
+    mode = a.segmented_control("Compare", ["A", "B", "A | B"], default="A | B", key="compare_mode",
+                               help="A = damaged anchor frame (original crop); B = the chosen output.")
+    titles = list(c["outputs"])
+    chosen = b.selectbox("Output B", titles, index=titles.index("fusion-v1 result") if "fusion-v1 result"
+                         in titles else 0, key="output_b")
+    factor = z.slider("Zoom", 1.0, 4.0, 1.0, 0.5, key="zoom",
+                      help="Nearest-neighbour enlargement of the centre; pixels are not smoothed.")
+    ai = "(generative)" in chosen
+    picture_b = stamp(ui.zoom(ui.unstamp(read_png(c["outputs"][chosen]), ai), factor, 0.5, 0.45), ai)
+    picture_a = ui.zoom(original_crop(c), factor, 0.5, 0.45)
+    panes = st.columns(2) if mode in (None, "A | B") else [st.container()]
+    if mode in (None, "A | B", "A"):
+        with panes[0]:
+            html(ui.tag(ui.ORIGINAL, original=True))
+            st.image(picture_a[..., ::-1], caption=f"A: damaged anchor, zoom {factor:.1f}x", width="stretch",
+                     alt="The damaged anchor crop, not enhanced")
+    if mode in (None, "A | B", "B"):
+        with panes[-1]:
+            for label in ui.image_labels(ai):
+                html(label)
+            st.image(picture_b[..., ::-1], caption=f"B: {chosen}, zoom {factor:.1f}x", width="stretch",
+                     alt=f"{chosen}, stamped {ENHANCED}")
+
+
+def build_output(c: dict, generative: bool) -> None:
+    log, bar = log_of(c), st.progress(0.05, "Reading the 16 selected frames")
+    crops, quality, front = enhance.selected_crops(c["run_dir"])
+    bar.progress(0.25, "Aligning and fusing (fusion-v1), then checking for fallback")
+    result = enhance.enhance_crops(crops, quality, front, get_embedder())
+    c.update(enhanced=result, generative=generative, original_crop=crops[0], fallback=result["fallback"],
+             frames_used=result["frames_used"])
+    tag, params = now(), {"fallback": result["fallback"], "frames_used": result["frames_used"]}
+    outputs = {"Anchor frame (bicubic)": ("anchor_bicubic", result["anchor_bicubic"], False),
+               "Denoised anchor": ("denoised_anchor", result["denoised_anchor"], False),
+               "fusion-v1 result": ("fusion_v1", result["fused_v1"], False)}
+    if generative:
+        bar.progress(0.5, "Running GFPGAN and CodeFormer")
+        try:
+            for name, image in enhance.restorer_outputs(crops[0]).items():
+                outputs[f"{name} (generative)"] = (name, image, True)
+        except (OSError, FileNotFoundError) as error:
+            st.error(f"Generative restorers unavailable: {error}")
+    bar.progress(0.85, "Stamping, exporting and logging every image")
+    for title, (name, image, ai) in outputs.items():
+        path = export_image(c["work"] / "exports" / f"{name}_{tag}.png", image, log, f"export_{name}",
+                            ai=ai, parameters=params)
+        c["outputs"][title] = path
+        c["exports"].append((title, path))
+    bar.progress(1.0, "Done")
+
+
+def maps_of(c: dict) -> dict | None:
+    if "maps" not in c and c.get("maps_file"):
+        data = np.load(c["maps_file"])
+        c["maps"] = {k: data[k] for k in data.files}
+    return c.get("maps")
+
+
+def view_confidence(c, found, selection, rows, recovery) -> None:
+    section("Viewer: confidence (least trusted pixels)")
+    if not c.get("outputs"):
+        st.write("Locked: build the output (Fuse) first.")
+        return
+    maps = maps_of(c)
+    if maps is None:
+        st.write("Computes the confidence-v0 map for the fusion-v1 result. It runs the restorers on the "
+                 "anchor only to measure their disagreement; their images are not shown.")
+        if st.button("Compute confidence map (about 10 s)", key="compute_maps"):
+            compute_maps(c)
+            st.rerun()
+        return
+    a, b = st.columns([2, 3])
+    mode = a.segmented_control("Display", ["Viridis map", "Hatched overlay"], default="Viridis map",
+                               key="confidence_mode",
+                               help="Viridis: value per pixel. Hatched: confidence-v0's own overlay.")
+    fraction = b.slider("Share of face pixels marked inferred", 0.05, 0.50, 0.25, 0.05, key="fraction",
+                        help="The least trusted share of the face. 0.25 is the confidence-v0 default.")
+    c["confidence_fraction"] = fraction
+    fused, inside = maps["fused"], maps["inside"].astype(bool)
+    mask = enhance.inferred_at(maps["combined"], maps["support"], inside, fraction)
+    left, right = st.columns(2)
+    with left:
+        for label in ui.image_labels(False):
+            html(label)
+        st.image(stamp(fused)[..., ::-1], caption="fusion-v1 result", width="stretch",
+                 alt="The fusion-v1 result, stamped")
+    with right:
+        if mode == "Hatched overlay":
+            html(ui.tag(f"{ENHANCED} - least trusted {fraction:.0%} hatched"))
+            st.image(stamp(overlay(fused, mask, f"least trusted {fraction:.0%} marked inferred"))[..., ::-1],
+                     width="stretch", alt=f"Overlay with the least trusted {fraction:.0%} of pixels hatched")
+        else:
+            html(ui.tag("MAP - not an image of the face"))
+            st.image(ui.viridis_map(maps["combined"], inside), width="stretch",
+                     alt="Viridis map of distrust: dark = observed, yellow = inferred")
+            st.image(ui.scale_bar(), alt="Scale: dark purple observed, yellow inferred")
+    if st.button("Export the hatched overlay", key="export_overlay"):
+        path = export_image(c["work"] / "exports" / f"confidence_{now()}.png",
+                            overlay(fused, mask, f"least trusted {fraction:.0%} marked inferred"), log_of(c),
+                            "export_confidence", parameters={"inferred_fraction": fraction})
+        c["exports"].append((f"Confidence overlay ({fraction:.0%} inferred)", path))
+        c["confidence_exported"] = True
+        st.success(f"Exported and logged {path.name}")
+
+
+def compute_maps(c: dict) -> None:
+    with st.spinner("Fusing again in memory and running the restorers for their disagreement"):
+        crops, quality, front = enhance.selected_crops(c["run_dir"])
+        enhanced = c.get("enhanced") or enhance.enhance_crops(crops, quality, front, get_embedder())
+        maps = enhance.confidence_maps(enhanced, enhance.restorer_outputs(crops[0]))
+    path = c["work"] / "confidence" / f"maps_{now()}.npz"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(path, combined=maps["combined"], support=enhanced["support"],
+                        inside=enhanced["inside"], fused=enhanced["fused_v1"])
+    log_of(c).record("confidence_maps", path, role="output", parameters={"map": "confidence-v0"})
+    c["maps_file"] = path
+    c.pop("maps", None)
+
+
+def view_report(c, found, selection, rows, recovery) -> None:
+    section("Report")
+    st.write("Writes an HTML report with the case details, every hash, methods and versions, parameters, "
+             "results, statements and known limitations, then logs it. " + report.SENTENCE)
+    enhanced = c.get("enhanced")
+    results = {"abstained": (found or {}).get("abstained", False),
+               "verdict": (found or {}).get("verdict", "not run"), "stats": (found or {}).get("stats", {}),
+               "generative": c.get("generative", False),
+               "fallback": enhanced["fallback"] if enhanced else c.get("fallback"),
+               "confidence_fraction": c.get("confidence_fraction") if maps_of(c) is not None else None}
+    if st.button("Write HTML report", key="export_report"):
+        with st.spinner("Writing and logging the report"):
+            c["report"] = report.build_report(c, log_of(c), results, c["exports"], c["work"] / "reports")
+    if c.get("report") and Path(c["report"]).is_file():
+        html(f'<p class="ff-hdr">Last report <span class="ff-mono">{escape.escape(Path(c["report"]).name)}'
+             f'</span></p>')
+        st.download_button("Download the report", Path(c["report"]).read_bytes(), Path(c["report"]).name,
+                           "text/html", key="download_report")
+    st.caption("No PDF library is installed: open the HTML report and print it to PDF.")
+
+
+# ---------------------------------------------------------------- inspector and timeline
+QUALITY = ("score", "sharpness", "det_score", "frontalness", "corruption")
+
+
+def step_metrics(step: str, c: dict, found, rows) -> list[tuple[str, object]]:
+    """Measured values for the inspector (the parameters are in the rail)."""
+    frames, fps = video_info(str(c["video"]))
+    if step == "ingest":
+        size = Path(c["video"]).stat().st_size / 2**20 if Path(c["video"]).is_file() else 0
+        return [("size", f"{size:.1f} MB"), ("frames", frames), ("fps", f"{fps:.2f}"),
+                ("duration", f"{frames / fps:.1f} s" if fps else "-")]
+    if step == "recover":
+        report_file = c["work"] / "recovery" / "recovery_report.json"
+        if not report_file.is_file():
+            return [("status", "not run")]
+        r = json.loads(report_file.read_text(encoding="utf-8"))
+        return [("pictures", f"{r['frames_recovered']} of {r['frames_expected']}"), ("gops_ok", r["gops_ok"]),
+                ("gops_partial", r["gops_partial"]), ("gops_undecodable", r["gops_undecodable"])]
+    if step == "fuse":
+        reasons = c.get("fallback")
+        return [("outputs", len(c.get("outputs", {}))), ("frames_used", c.get("frames_used", "-")),
+                ("fell back", "-" if reasons is None else ("yes" if reasons else "no"))]
+    if step == "confidence" and maps_of(c) is not None:
+        maps = maps_of(c)
+        inside = maps["inside"].astype(bool)
+        high = float((maps["combined"][inside] >= 0.5).mean()) if inside.any() else 0
+        return [("face pixels", int(inside.sum())), ("map >= 0.5", f"{high:.0%}"),
+                ("map file", Path(c["maps_file"]).name if c.get("maps_file") else "in memory")]
+    if step == "report":
+        return [("exports", len(c.get("exports", []))), ("log entries", len(log_of(c).entries())),
+                ("last report", Path(c["report"]).name if c.get("report") else "none")]
+    return []
+
+
+def inspector(step: str, c: dict, found, selection, rows, params: dict) -> None:
+    section(f"Inspector: {dict(ui.CHAIN)[step]}")
+    metrics = step_metrics(step, c, found, rows)
+    if metrics:
+        html(ui.kv_table(metrics))
+    if step == "detect" and rows:
+        row = rows[st.session_state.frame]
+        html(ui.kv_table([("frame", st.session_state.frame), ("label", found["labels"][st.session_state.frame]),
+                          ("det_score", f"{float(row['det_score'] or 0):.3f}" if row.get("det_score") else "-"),
+                          ("sharpness", f"{float(row['sharpness']):.3f}" if row.get("sharpness") else "-"),
+                          ("rejected", row.get("rejected_reason") or "-")]))
+    if step == "select" and found and not found["abstained"]:
+        chosen = [s["index"] for s in selection["selected"]]
+        table = [{"frame": i, **{q: round(float(rows[i][q]), 3) for q in QUALITY if rows[i].get(q)}}
+                 for i in chosen]
+        st.dataframe(pd.DataFrame(table), hide_index=True, width="stretch", height=280)
+        st.caption("Per-frame quality of the kept frames (0 to 1, higher is better; corruption lower is better).")
+    if step == "detect" and found:
+        html(ui.kv_table(list(found["counts"].items())))
+    with st.expander("Assistant note"):
+        st.write(ui.ASSISTANT[step])
+        st.caption("The assistant explains; it never decides or identifies.")
+    section("Examiner notes and tags")
+    notes = ui.notes_for(log_of(c).entries(), step)
+    for note in notes[-5:]:
+        html(f'<div class="ff-hdr"><span class="ff-mono">{escape.escape(note["time"])}</span> '
+             f'<b>{escape.escape(note.get("tag", ""))}</b> {escape.escape(note.get("note", ""))}</div>')
+    with st.form(f"note_{step}", clear_on_submit=True, border=False):
+        label = st.selectbox("Tag", ["of interest", "needs review", "do not rely on", "other"], key=f"tag_{step}")
+        text = st.text_input("Note", key=f"note_text_{step}",
+                             help="Stored in the custody log with this step and the current frame.")
+        if st.form_submit_button("Add note") and text.strip():
+            log_of(c).record("examiner_note", parameters={"step": step, "frame": st.session_state.frame,
+                                                          "tag": label, "note": text.strip()})
+            st.rerun()
+
+
+def jump() -> None:
+    choice = st.session_state.get("jump_to")
+    if choice is not None:
+        st.session_state.frame = choice
+
+
+def timeline(c: dict, found, selection, rows) -> None:
+    section("Face presence timeline")
+    if not found:
+        st.caption("Appears after Detect/Track has run.")
+        return
+    labels = found["labels"]
+    selected = [s["index"] for s in (selection or {}).get("selected", [])]
+    fps = video_info(str(c["video"]))[1]
+    st.image(ui.timeline_image(labels, selected, fps, 1400, st.session_state.frame), width="stretch",
+             alt="Face presence per frame; " + ", ".join(f"{k}: {v}" for k, v in found["counts"].items()))
+    st.caption(ui.TIMELINE_LEGEND + " Axis: frame / seconds.")
+    a, b = st.columns([5, 2])
+    a.slider("Frame", 0, max(len(labels) - 1, 0), key="frame",
+             help="Moves the viewer (Ingest and Detect/Track) and the white line on the timeline.")
+    if selected:
+        b.selectbox("Jump to a selected frame", selected, index=None, key="jump_to", on_change=jump,
+                    placeholder="frame #", format_func=lambda i: f"#{i}")
+
+
+# ---------------------------------------------------------------- other screens
+def custody_screen() -> None:
     c = need_case()
     if not c:
         return
-    if not c.get("enhanced"):
-        st.info("Build the evidence output in this session first: the map is computed from it.")
+    a, b = st.columns([1, 3], vertical_alignment="center")
+    if a.button("Verify integrity", key="verify_main", width="stretch",
+                help="Re-hash every file in the log and check the log's hash chain."):
+        verify(c)
+    with b:
+        show(ui.integrity(c.get("integrity")))
+    result = c.get("integrity")
+    if result and result["problems"]:
+        section("Mismatches")
+        html(ui.ledger_html([{"problem": p} for p in result["problems"]], ("problem",)))
+    if result:
+        st.caption(f"Checked {c.get('integrity_time', '')}. Log head hash (keep it elsewhere: it shows "
+                   f"lines cut from the end): {result['head']}")
+    rows = ui.custody_rows(log_of(c).entries())
+    section(f"Custody ledger: {len(rows)} entries, append-only")
+    f1, f2, f3, f4, f5 = st.columns([2, 2, 3, 1.6, 1])
+    steps = f1.multiselect("Step", sorted({r["step"] for r in rows}), key="f_steps")
+    roles = f2.multiselect("Role", sorted({r["role"] for r in rows}), key="f_roles")
+    text = f3.text_input("Search", key="f_text", help="Matches any column: part of a file name, hash or step.")
+    column = f4.selectbox("Sort by", ["seq", "time (UTC)", "step", "role", "file"], key="f_sort")
+    descending = f5.toggle("Desc", key="f_desc")
+    shown = ui.sort_rows(ui.filter_rows(rows, steps, roles, text), column, descending)
+    with st.container(key="ledger"):
+        html(ui.ledger_html(shown, ("seq", "time (UTC)", "step", "role", "file", "sha256", "parameters")))
+    st.caption(f"{len(shown)} of {len(rows)} entries shown.")
+
+
+def case_screen() -> None:
+    c = case()
+    if c:
+        section("Open case")
+        html(ui.kv_table([("case", c["case_id"]), ("examiner", c["examiner"]), ("notes", c.get("notes") or "-"),
+                          ("evidence copy", c["video"]), ("sha256", c["sha256"])]))
+        st.caption("To open or reopen another case, close this one first. Work on this case is in the "
+                   "Workstation tab.")
+        if st.button("Close case (all files are kept)", key="close_case"):
+            st.session_state.clear()
+            st.query_params.clear()
+            st.rerun()
         return
-    st.write("Marks the pixels the system trusts least, from frame support, fusion spread and restorer "
-             "disagreement (confidence-v0). The restorers run only to measure disagreement; their "
-             "images are not shown unless you enable them. A weak hint, not a certificate.")
-    if "maps" not in c:
-        try:
-            with st.spinner("Running the restorers to measure disagreement..."):
-                restored = enhance.restorer_outputs(original_crop(c))
-                c["maps"] = enhance.confidence_maps(c["enhanced"], restored)
-        except (OSError, FileNotFoundError, ValueError) as error:
-            st.error(f"The confidence map is unavailable: {error}")
-            return
-    fraction = st.slider("Share of face pixels marked inferred", 0.05, 0.50, 0.25, 0.05,
-                         help="The least trusted share of the face is marked. 25% is the "
-                              "confidence-v0 default.")
-    image = enhance.confidence_overlay(c["enhanced"]["fused_v1"], c["enhanced"], c["maps"], fraction)
-    c["confidence_fraction"] = fraction
-    left, right = st.columns([3, 2])
-    with left:
-        html(ui.tag(ENHANCED))
-        st.image(stamp(image)[..., ::-1], width="stretch",
-                 alt=f"fusion-v1 output with the least trusted {fraction:.0%} of face pixels greyed and hatched")
-    with right:
-        st.markdown("**Legend**\n\n- **Observed**: original colour, no hatching.\n"
-                    "- **Inferred**: grey with white diagonal hatching (least trusted pixels).\n\n"
-                    "The legend is also printed inside the image.")
-        if st.button("Export this overlay", key="export_overlay"):
-            path = export_image(c["work"] / "exports" / f"confidence_{now()}.png", image, log_of(c),
-                                "export_confidence", parameters={"inferred_fraction": fraction})
-            c["exports"].append((f"Confidence overlay ({fraction:.0%} inferred)", path))
-            c["confidence_exported"] = True
-            st.success(f"Exported and logged: {path.name}")
+    section("New case")
+    left, right = st.columns(2)
+    case_id = left.text_input("Case ID", help="Letters, digits, '_', '-' and '.', up to 64 characters. "
+                                              "Used as the folder name.")
+    examiner = right.text_input("Examiner name", help="Recorded in the custody log and the report.")
+    if case_id and not evidence.CASE_ID.match(case_id):
+        left.error("Use letters, digits, '_', '-' or '.', starting with a letter or digit.")
+    notes = st.text_area("Notes", help="Source, request and context, for the report.", height=80)
+    upload = st.file_uploader("Evidence video", type=["mp4", "avi", "mov", "mkv", "m4v", "h264", "264"],
+                              help="Copied into evidence/<case>/ as a read-only file and hashed. Nothing "
+                                   "leaves this computer.")
+    ready = bool(case_id and evidence.CASE_ID.match(case_id) and examiner and upload)
+    if st.button("Open case and store evidence", disabled=not ready, key="open_case"):
+        with st.spinner("Copying and hashing the evidence"):
+            try:
+                made = evidence.ingest_bytes(upload.getvalue(), upload.name, case_id, examiner, notes)
+            except FileExistsError:
+                st.error(f"Case {case_id} already holds {upload.name}. Evidence is never overwritten: "
+                         "reopen the case below or use a new case ID.")
+                return
+            except (ValueError, OSError) as error:
+                st.error(f"Could not open the case: {error}")
+                return
+        _, work = evidence.case_dirs(case_id)
+        start_case({"case_id": case_id, "examiner": examiner, "notes": notes, "video": made["path"],
+                    "sha256": made["sha256"], "work": work, "log": made["log"], "exports": [], "outputs": {}})
+        st.rerun()
+    if not ready:
+        st.caption("Enter the case ID and your name and add the evidence file to continue.")
+    cases = ui.list_cases()
+    if cases:
+        section("Reopen a case")
+        a, b = st.columns([3, 1], vertical_alignment="bottom")
+        chosen = a.selectbox("Existing cases", cases, index=None, placeholder="case ID", key="reopen_choice")
+        if b.button("Reopen", key="reopen", disabled=chosen is None):
+            try:
+                start_case(ui.reopen(chosen))
+                st.rerun()
+            except (ValueError, OSError) as error:
+                st.error(f"Could not reopen {chosen}: {error}")
 
 
-def tab_demo() -> None:
-    st.write("Training and demonstration only, not casework: damage a CLEAN video with the simulator, "
-             "run the whole pipeline and compare with the clean face.")
-    upload = st.file_uploader("Clean video (or leave empty to use the development clip)",
+def demo_screen() -> None:
+    section("Demo (training only, not casework)")
+    st.write("Damages a CLEAN video with the simulator, runs the whole chain and shows the clean face for "
+             "comparison. Results go to outputs/demo/ with their own custody log.")
+    upload = st.file_uploader("Clean video (empty: the development clip me_walk_half.mp4)",
                               type=["mp4", "avi", "mov"], key="demo_upload")
     left, right = st.columns(2)
-    preset = left.selectbox("Damage preset", ["medium", "severe"],
-                            help="How strongly the simulator damages the video (noise, blur, blocks, "
-                                 "cracks, dropped frames).")
+    preset = left.selectbox("Damage preset", ["medium", "severe"], help="Noise, blur, blocks, cracks and "
+                            "dropped frames at two strengths.")
     seed = right.number_input("Seed", 0, 10**6, 42, help="Same seed, same damage.")
     if not upload and not DEMO_CLIP.is_file():
-        st.info("Upload a clean video to start.")
+        st.info("Add a clean video to start.")
         return
     if st.button("Run demo (a few minutes)", key="run_demo"):
         demo = PROJECT_ROOT / "outputs" / "demo"
@@ -444,7 +706,7 @@ def tab_demo() -> None:
             video = demo / f"upload_{now()}_{Path(upload.name).name}"
             video.write_bytes(upload.getvalue())
         out = demo / f"{video.stem}_{preset}_{seed}"
-        bar = st.progress(0.05, "Damaging, selecting, restoring, fusing and scoring (one step at a time)...")
+        bar = st.progress(0.05, "Damaging, selecting, restoring, fusing and scoring, one step at a time")
         try:
             excluded = runpy.run_path(str(PROJECT_ROOT / "scripts" / "final_test.py"))["final_test"](
                 [video], ["demo"], out, presets=[preset], seeds=[int(seed)])
@@ -464,67 +726,22 @@ def tab_demo() -> None:
                  width="stretch", alt="Comparison grid of the demo run with the clean reference")
 
 
-def tab_custody() -> None:
-    c = need_case()
-    if not c:
-        return
-    if st.button("Verify integrity", key="verify_main", type="primary", width="stretch",
-                 help="Re-hash every file in the log and check the log's hash chain."):
-        verify(c)
-    show(ui.integrity(c.get("integrity")))
-    result = c.get("integrity")
-    if result and result["problems"]:
-        st.markdown("**Mismatches**")
-        st.dataframe(pd.DataFrame({"problem": result["problems"]}), width="stretch",
-                     hide_index=True)
-    if result:
-        st.caption(f"Last checked {c.get('integrity_time', '')}. Log head hash (keep it elsewhere to "
-                   f"detect lines cut from the end): {result['head']}")
-    rows = ui.custody_rows(log_of(c).entries())
-    st.markdown(f"**Custody log** ({len(rows)} entries, append-only)")
-    a, b, t = st.columns([2, 2, 3])
-    steps = a.multiselect("Step", sorted({r["step"] for r in rows}), help="Show only these steps.")
-    roles = b.multiselect("Role", sorted({r["role"] for r in rows}), help="input, output, export, ...")
-    text = t.text_input("Search", help="Matches any column, e.g. part of a file name or hash.")
-    shown = ui.filter_rows(rows, steps, roles, text)
-    st.dataframe(pd.DataFrame(shown), width="stretch", hide_index=True,
-                 column_config={"sha256": st.column_config.TextColumn("sha256", width="large"),
-                                "path": st.column_config.TextColumn("path", width="large")})
-    st.caption(f"{len(shown)} of {len(rows)} entries shown.")
-
-
-def tab_report() -> None:
-    c = need_case()
-    if not c:
-        return
-    show(("info", "REPORT", f"Includes case details, every hash, methods and versions, parameters, "
-          f"results, statements and known limitations. {report.SENTENCE}"))
-    found, enhanced = c.get("analysis") or {}, c.get("enhanced")
-    results = {"abstained": found.get("abstained", False), "verdict": found.get("verdict", "not run"),
-               "stats": found.get("stats", {}), "generative": c.get("generative", False),
-               "fallback": enhanced["fallback"] if enhanced else c.get("fallback"),
-               "confidence_fraction": c.get("confidence_fraction") if c.get("maps") else None}
-    if st.button("Export HTML report", key="export_report", type="primary"):
-        with st.spinner("Writing the report and logging it..."):
-            c["report"] = report.build_report(c, log_of(c), results, c["exports"], c["work"] / "reports")
-        st.success(f"Written and logged: {c['report']}")
-    if c.get("report") and Path(c["report"]).is_file():
-        st.download_button("Download the report", Path(c["report"]).read_bytes(),
-                           Path(c["report"]).name, "text/html")
-    st.caption("PDF: not available (no PDF library is installed). Open the HTML report and print it to "
-               "PDF from the browser.")
+def sidebar() -> None:
+    side = st.sidebar
+    side.markdown("**Local only.** Offline, no telemetry, nothing uploaded.")
+    version = software_version()
+    side.text(f"Commit {version['commit'][:10]}\nTags {', '.join(version['tags']) or '-'}\n"
+              f"Frozen {', '.join(version['frozen'])}\nGPU {gpu_name()}")
+    side.caption(report.SENTENCE)
 
 
 # ---------------------------------------------------------------- page
 open_from_url()
-requested = st.query_params.get("step")
-st.title("ForensiFace")
-st.caption("Evidence enhancement with chain of custody. " + report.SENTENCE)
-first_run_help()
-labels = [name for _, name in ui.STEPS]
-pages = (tab_case, tab_recover, tab_analysis, tab_output, tab_confidence, tab_demo, tab_custody,
-         tab_report)
-for tab, page in zip(st.tabs(labels, default=dict(ui.STEPS).get(requested)), pages):
+if case():
+    header(case())
+requested = SCREENS.get(st.query_params.get("screen", ""), "Workstation")
+for tab, page in zip(st.tabs(list(SCREENS.values()), default=requested),
+                     (workstation, custody_screen, case_screen, demo_screen)):
     with tab:
         page()
-sidebar(requested)  # last, so the main page shows first; its status reflects this run's actions
+sidebar()

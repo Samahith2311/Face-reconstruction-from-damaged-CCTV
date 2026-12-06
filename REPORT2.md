@@ -74,3 +74,7 @@ the contact sheet so no face is committed. **Not verified:** nothing was clicked
 (upload, Run analysis/recovery/demo, the generative toggle, the confidence slider, Verify after a real
 tampering, report download); keyboard-only navigation and screen-reader output were not tested; the
 contrast numbers were computed for the theme colours, not measured on rendered pages.
+
+## UI v2 (tag ui-v2)
+
+Redesign per docs/DESIGN.md (neutral greys, Okabe-Ito state colours, system fonts, no cards or gradients): header strip, processing chain rail with parameters and snapshot, viewer per step (A/B compare, zoom, frame scrubber), inspector with metrics and examiner notes, face-presence timeline (colour + height + pattern, frame/second axis), viridis confidence map with scale bar, ledger-style custody table. Three screenshot critique rounds in docs/UI_REVIEW.md. Verified: headless AppTest of every screen and step on DEMO-1; screenshots at 1440x900 and 1280x720. Not verified: clicking in a real browser, keyboard-only use, screen readers. Streamlit limits: images are not clickable, so the timeline jump is a slider and a selected-frame picker; radio labels cannot be partly styled; st.dataframe cannot be monospace, so the ledger is an HTML table with sort/filter controls. test_app_ui tab count changed from 8 to 4 (new screen structure).

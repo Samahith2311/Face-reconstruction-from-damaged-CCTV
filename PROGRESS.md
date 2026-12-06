@@ -66,3 +66,9 @@ Resume: "read PROGRESS.md and continue". Work in `C:/forensiface` only, with
   is always stamped with the AI warning.
 - C1 in score_final.py averages per-run AUROCs (pixel errors are not saved).
 - Scratch: `outputs/final_test_dry`, `outputs/cases/DEMO-1`, `evidence/DEMO-1` (git-ignored).
+
+## UI v2
+- DESIGN.md (7758eb7), redesign, tests/test_ui_v2.py, docs/UI_REVIEW.md. Skills ui-ux-pro-max:design and :brand loaded; their scripts (logo/Gemini, node token sync into assets/) not used: out of scope.
+- test_app_ui.py: tab count 8 -> 4 (only change to an existing test).
+- DEMO-1 got real actions through the app: confidence maps computed, output rebuilt (fallback recorded).
+- Left: header button baseline, see docs/UI_REVIEW.md round 3.

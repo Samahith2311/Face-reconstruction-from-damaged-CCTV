@@ -5,19 +5,20 @@ gatherUsageStats = false
 # no "Deploy" (cloud) button: this tool is offline only
 toolbarMode = "minimal"
 
-# Dark forensic workstation: one accent (#5B5FEF: white text on it 4.85:1, against the
-# background 3.68:1), body text 14.5:1. System fonts only (no font downloads: offline).
+# docs/DESIGN.md: cool neutral greys, no decorative accent (controls use neutral grey #C9CED6),
+# colour only for state (in CSS). Text 14.75:1, muted 7.96:1. System fonts only (offline).
 [theme]
 base = "dark"
-primaryColor = "#5B5FEF"
-backgroundColor = "#0F172A"
-secondaryBackgroundColor = "#192134"
-textColor = "#E2E8F0"
-linkColor = "#A5B4FC"
-borderColor = "#334155"
-font = "'Segoe UI', system-ui, -apple-system, Roboto, Arial, sans-serif"
+primaryColor = "#C9CED6"
+backgroundColor = "#111418"
+secondaryBackgroundColor = "#1A1E23"
+textColor = "#E3E6EA"
+linkColor = "#C9CED6"
+borderColor = "#2B3138"
+font = "'Segoe UI', system-ui, sans-serif"
 codeFont = "Consolas, 'Cascadia Mono', ui-monospace, monospace"
-baseRadius = "6px"
+baseFontSize = 14
+baseRadius = "2px"
 showWidgetBorder = true
 
 [server]
