@@ -79,3 +79,5 @@ sources were filled in later the same day from a further statement by the develo
 | S1 (developer) | clip3_original.mp4 | yes | 2026-12-06 | direct file |
 | S2 | person2_original.mp4 | yes (confirmed by the developer 2026-12-06) | 2026-12-06 | WhatsApp-recompressed |
 | S3 | person3_original.mp4 | yes (confirmed by the developer 2026-12-06) | 2026-12-06 | direct file |
+
+S5 (extra_01.mp4): adult family member of the developer; consent yes, given verbally in person on 2026-12-06; source direct file; use: demo in the dashboard only; the file stays on the developer's laptop only, is not published or shared, and will be deleted on request. S5 is NOT part of the final test (final-v1), and no result in docs/final_results.md includes it.
