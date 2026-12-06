@@ -36,8 +36,8 @@ is right. Bit-identical and face-bearing shares are the honest numbers.
 browser session, no upload through the browser, the generative toggle and the Demo tab were not clicked
 through. No screenshots (no capture dependency; exports show a face). No PDF (no library). Recovery: one
 clip, one x264 setting, Windows only; B-frames, open GOPs, multi-slice pictures, other encoders and MP4s
-without in-band SPS/PPS (only shown to fail) are untested. Licence rows for LPIPS, FFmpeg, Streamlit are
-unverified. The docs-only commits after the last full run did not re-run the suite.
+without in-band SPS/PPS (only shown to fail) are untested. Licence rows were re-checked on
+2026-12-06; what is still unverified is marked in `docs/DATA_AND_ETHICS.md`. The docs-only commits after the last full run did not re-run the suite.
 
 **Commands.** `venv\Scripts\streamlit run app\streamlit_app.py` |
 `venv\Scripts\python scripts\eval_recovery.py --video data/raw/me_walk_half.mp4 --work outputs/recover_eval --report docs/recovery_eval.md` |

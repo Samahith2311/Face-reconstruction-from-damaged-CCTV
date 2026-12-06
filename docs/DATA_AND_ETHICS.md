@@ -56,9 +56,14 @@ needs a fresh check.
 | InsightFace pretrained models (`buffalo_l`, glintr100) | "non-commercial research only", same METADATA. The model files carry no licence text of their own | no commercial use without permission from the authors |
 | GFPGAN | `third_party/GFPGAN/LICENSE`: Apache 2.0 for GFPGAN itself, but it lists third-party components under other terms: basicsr (Apache 2.0), StyleGAN2 (NVIDIA licence), DFDNet (CC BY-NC-SA 4.0, non-commercial), and BSD-3, MIT and MPL parts | treat the whole as non-commercial unless each component is cleared |
 | CodeFormer | `third_party/CodeFormer/LICENSE`: S-Lab License 1.0, "non-commercial purpose" | non-commercial use only; commercial use needs the authors' permission |
-| LPIPS | `lpips-0.1.4.dist-info/LICENSE`: BSD-style (Zhang, Isola, Efros, Shechtman, Wang); only its header was read, not the full text | UNVERIFIED in full |
-| FFmpeg (used only to encode test streams; decoding uses OpenCV's own build) | not checked | UNVERIFIED |
-| Streamlit | not checked (believed Apache 2.0) | UNVERIFIED |
+| LPIPS | `lpips-0.1.4.dist-info/LICENSE`, full text read: BSD 2-clause (Zhang, Isola, Efros, Shechtman, Wang, 2018) | keep the copyright notice. The torchvision backbone weights LPIPS loads are not covered by this file: UNVERIFIED |
+| FFmpeg binary on PATH (used only to encode test streams) | WinGet `Gyan.FFmpeg` 9.1 full build: `LICENSE` is GPL v3, and `ffmpeg -version` shows `--enable-gpl --enable-version3` | GPL v3; fine for running locally, matters only if redistributed. Not redistributed here |
+| FFmpeg inside OpenCV (decoding) | `opencv_python-5.1.0.95.dist-info/LICENSE-3RD-PARTY.txt`: "FFmpeg is redistributed within all opencv-python packages", followed by the LGPL 2.1 text. opencv-python itself: MIT (`LICENSE.txt`) | LGPL 2.1. The exact build flags of the bundled DLL were not checked: UNVERIFIED |
+| Streamlit | `streamlit-1.68.0.dist-info/METADATA`: `License-Expression: Apache-2.0`. No licence text file is installed in the dist-info | Apache 2.0 per metadata only; full licence text not on disk: UNVERIFIED |
+
+Re-checked 2026-12-06 against the same files. Not checked anywhere: the licence of each downloaded
+weight file (GFPGAN, CodeFormer, glintr100, w600k, buffalo_l); they carry no licence text on disk.
+Treat them as UNVERIFIED beyond what their repositories state above.
 
 The model weights are downloaded by the scripts and are not redistributed in this repository.
 
