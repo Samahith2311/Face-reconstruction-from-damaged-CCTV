@@ -135,3 +135,9 @@ Not stopped again: free RAM was above 6 GB.
   by weighted_sum, `best_frame` by lower index. Not changed (fusion code is frozen).
 - Frozen code untouched. Tag `ui-v2.1` (local).
 
+
+## S5 consent record (2026-12-06, docs only)
+- docs/DATA_AND_ETHICS.md: one line for S5 (extra_01.mp4), subject ID only. Consent yes, verbal
+  in person, 2026-12-06, direct file, dashboard demo only; file stays on the developer's laptop.
+- S5 is not part of final-v1 and is in no result in docs/final_results.md. No code, frozen file
+  or video touched.
