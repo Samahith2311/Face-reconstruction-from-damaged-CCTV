@@ -153,6 +153,25 @@ def verdict(found: dict) -> tuple[str, str, str]:
             "frames show a face (rejected false faces not counted).")
 
 
+def ranked_selection(selected: list[dict]) -> list[dict]:
+    """Selected frames best first (score high to low, ties by lower frame index), with ``rank`` from 1.
+
+    selection.json lists them in frame order, so its first entry is not the best frame.
+    """
+    ranked = sorted(selected, key=lambda s: (-float(s["score"]), int(s["index"])))
+    return [{**s, "rank": n} for n, s in enumerate(ranked, 1)]
+
+
+def best_frame(selected: list[dict]) -> dict | None:
+    """The highest-scoring selected frame (ties: lower frame index), or None if nothing was selected."""
+    ranked = ranked_selection(selected)
+    return ranked[0] if ranked else None
+
+
+def best_text(best: dict) -> str:
+    return f"best frame #{best['index']} (score {float(best['score']):.3f})"
+
+
 def verdict_line(found: dict | None, best: dict | None = None) -> tuple[str, str]:
     """(state word class, one plain sentence) for the workstation's verdict line."""
     if not found:
@@ -163,7 +182,7 @@ def verdict_line(found: dict | None, best: dict | None = None) -> tuple[str, str
     text = (f"Reliable face found in {counts.get('face', 0):,} of {stats.get('frames_total', 0):,} "
             f"frames")
     if best:
-        text += f"; best frame #{best['index']} (score {best['score']:.3f})"
+        text += f"; {best_text(best)}"
     return "ok", text + "."
 
 

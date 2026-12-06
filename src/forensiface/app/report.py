@@ -41,7 +41,8 @@ def build_report(case: dict, log: CaseLog, results: dict, images: list[tuple[str
     """Write ``report_<UTC time>.html`` (never overwritten) and log it.
 
     ``case``: case_id, examiner, notes. ``results``: abstained (bool), verdict, stats, fallback
-    (list of reasons or None), generative (bool), confidence_fraction (float or None), parameters.
+    (list of reasons or None), generative (bool), confidence_fraction (float or None), parameters,
+    best_frame (text such as "best frame #219 (score 0.720)", or None).
     ``images`` are files already exported with a watermark.
     """
     entries, check = log.entries(), log.verify()
@@ -76,7 +77,8 @@ padding:2px 6px;font-size:90%;word-break:break-all}}table{{border-collapse:colla
 <h2>Case</h2><p>Examiner: {_e(case['examiner'])}<br>Notes: {_e(case.get('notes', ''))}<br>
 Report written: {_e(datetime.now(timezone.utc).isoformat())}</p>
 <h2>Statements</h2>{''.join(f"<p class='warn'>{_e(n)}</p>" for n in notes)}
-<h2>Results</h2><p>{_e(results.get('verdict', ''))}</p><pre>{_e(results.get('stats', {}))}</pre>
+<h2>Results</h2><p>{_e(results.get('verdict', ''))}</p>
+{f"<p>Selector ranking: {_e(results['best_frame'])}</p>" if results.get('best_frame') else ''}<pre>{_e(results.get('stats', {}))}</pre>
 <h2>Methods and versions</h2><p>Frozen: selector-v1, fusion-v1, confidence-v0. Software commit
 <code>{_e(version.get('commit', 'unknown'))}</code>, tags {_e(version.get('tags', []))},
 frozen tags {_e(version.get('frozen', {}))}, uncommitted changes:

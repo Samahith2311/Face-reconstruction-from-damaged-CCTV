@@ -177,7 +177,7 @@ def workstation() -> None:
     if not c:
         return
     found, selection, rows, recovery = load(c)
-    best = (selection or {}).get("selected", [None])[0] if found and not found["abstained"] else None
+    best = ui.best_frame((selection or {}).get("selected", [])) if found and not found["abstained"] else None
     html(ui.verdict_html(found, best))
     states = ui.chain_states(c, found)
     params = ui.chain_params(c, selection, recovery)
@@ -309,9 +309,9 @@ def view_select(c, found, selection, rows, recovery) -> None:
     if found["abstained"]:
         show(ui.verdict(found))
         return
-    chosen = st.selectbox("Selected frame", selection["selected"], key="selected_frame",
-                          format_func=lambda s: f"#{s['index']}  score {s['score']:.3f}",
-                          help="The 16 kept frames, best first. The first is the anchor for fusion.")
+    chosen = st.selectbox("Selected frame", ui.ranked_selection(selection["selected"]), key="selected_frame",
+                          format_func=lambda s: f"rank {s['rank']}: #{s['index']}  score {s['score']:.3f}",
+                          help="The kept frames sorted by score, best first. Rank 1 is the anchor for fusion.")
     left, right = st.columns(2)
     row = rows[chosen["index"]]
     frame = video_frame(str(c.get("analysis_source", c["video"])), int(row["source_index"]))
@@ -376,7 +376,9 @@ def view_fuse(c, found, selection, rows, recovery) -> None:
     if mode in (None, "A | B", "A"):
         with panes[0]:
             html(ui.tag(ui.ORIGINAL, original=True))
-            st.image(picture_a[..., ::-1], caption=f"A: damaged anchor, zoom {factor:.1f}x", width="stretch",
+            anchor = ui.best_frame(selection["selected"])
+            st.image(picture_a[..., ::-1], caption=f"A: damaged anchor, frame #{anchor['index']} (rank 1), "
+                     f"zoom {factor:.1f}x", width="stretch",
                      alt="The damaged anchor crop, not enhanced")
     if mode in (None, "A | B", "B"):
         with panes[-1]:
@@ -488,6 +490,8 @@ def view_report(c, found, selection, rows, recovery) -> None:
     enhanced = c.get("enhanced")
     results = {"abstained": (found or {}).get("abstained", False),
                "verdict": (found or {}).get("verdict", "not run"), "stats": (found or {}).get("stats", {}),
+               "best_frame": (ui.best_text(ui.best_frame(selection["selected"]))
+                              if found and not found["abstained"] and selection.get("selected") else None),
                "generative": c.get("generative", False),
                "fallback": enhanced["fallback"] if enhanced else c.get("fallback"),
                "confidence_fraction": c.get("confidence_fraction") if maps_of(c) is not None else None}
@@ -548,11 +552,11 @@ def inspector(step: str, c: dict, found, selection, rows, params: dict) -> None:
                           ("sharpness", f"{float(row['sharpness']):.3f}" if row.get("sharpness") else "-"),
                           ("rejected", row.get("rejected_reason") or "-")]))
     if step == "select" and found and not found["abstained"]:
-        chosen = [s["index"] for s in selection["selected"]]
-        table = [{"frame": i, **{q: round(float(rows[i][q]), 3) for q in QUALITY if rows[i].get(q)}}
-                 for i in chosen]
+        table = [{"rank": s["rank"], "frame": i, "score": round(float(s["score"]), 3),
+                  **{q: round(float(rows[i][q]), 3) for q in QUALITY if rows[i].get(q)}}
+                 for s in ui.ranked_selection(selection["selected"]) for i in [s["index"]]]
         st.dataframe(pd.DataFrame(table), hide_index=True, width="stretch", height=280)
-        st.caption("Per-frame quality of the kept frames (0 to 1, higher is better; corruption lower is better).")
+        st.caption("Kept frames by rank (score high to low). Per-frame quality (0 to 1, higher is better; corruption lower is better).")
     if step == "detect" and found:
         html(ui.kv_table(list(found["counts"].items())))
     with st.expander("Assistant note"):

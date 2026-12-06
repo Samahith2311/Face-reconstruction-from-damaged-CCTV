@@ -1,0 +1,101 @@
+{
+ "abstained": false,
+ "selected": [
+  {
+   "index": 0,
+   "source_index": 0,
+   "score": 0.6819368541114682,
+   "gated": false
+  },
+  {
+   "index": 4,
+   "source_index": 4,
+   "score": 0.6918374551448735,
+   "gated": false
+  },
+  {
+   "index": 15,
+   "source_index": 15,
+   "score": 0.6937100205347073,
+   "gated": false
+  },
+  {
+   "index": 27,
+   "source_index": 27,
+   "score": 0.6851366041624672,
+   "gated": false
+  },
+  {
+   "index": 43,
+   "source_index": 43,
+   "score": 0.7062793262427909,
+   "gated": false
+  },
+  {
+   "index": 82,
+   "source_index": 82,
+   "score": 0.694846893357016,
+   "gated": false
+  },
+  {
+   "index": 85,
+   "source_index": 85,
+   "score": 0.686163925182553,
+   "gated": false
+  },
+  {
+   "index": 88,
+   "source_index": 88,
+   "score": 0.6888078391890916,
+   "gated": false
+  },
+  {
+   "index": 98,
+   "source_index": 98,
+   "score": 0.6989781078615516,
+   "gated": false
+  },
+  {
+   "index": 194,
+   "source_index": 194,
+   "score": 0.7017700827283408,
+   "gated": false
+  },
+  {
+   "index": 205,
+   "source_index": 205,
+   "score": 0.6848137284593158,
+   "gated": false
+  },
+  {
+   "index": 219,
+   "source_index": 219,
+   "score": 0.7200002409132974,
+   "gated": false
+  },
+  {
+   "index": 297,
+   "source_index": 297,
+   "score": 0.7175298849304139,
+   "gated": false
+  },
+  {
+   "index": 300,
+   "source_index": 300,
+   "score": 0.6960765076312945,
+   "gated": false
+  },
+  {
+   "index": 303,
+   "source_index": 303,
+   "score": 0.6907451397918163,
+   "gated": false
+  },
+  {
+   "index": 306,
+   "source_index": 306,
+   "score": 0.6978068205151564,
+   "gated": false
+  }
+ ]
+}
