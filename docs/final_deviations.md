@@ -10,4 +10,9 @@
   restorers, fusion and confidence not started. person3 (S3) not started. No results were inspected.
 - Plan: rerun the SAME command unchanged. `final_test.py` skips finished steps and overwrites
   nothing. No parameter, threshold, subject or file changes.
-- Status: waiting for the developer to free memory and approve the resume.
+- Resume: with the developer's approval, other applications were stopped to free memory (free RAM
+  5.67 GB to 7.09 GB; list in PROGRESS.md). Inputs were re-hashed against `outputs/final/manifest.json`
+  (match) and the frozen diffs were re-checked (clean). The SAME command was then rerun unchanged
+  from 2026-12-06T16:29:59+05:30. It finished at 17:00:51+05:30 with exit code 0: 30/30 runs,
+  0 abstained. The 10 clip3 runs from the first attempt were reused, not recomputed.
+- Status: resolved. No parameter, threshold, subject or file was changed.
