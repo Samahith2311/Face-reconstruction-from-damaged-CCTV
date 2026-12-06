@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ForensiFace: reliable frames, honest abstention, custody for damaged CCTV video</title>
+<meta name="description" content="ForensiFace is research software that selects reliable frames from damaged CCTV video, abstains when no reliable face exists, and warns when enhancement cannot be trusted. Pre-registered results, including the failed main claim.">
+<meta name="color-scheme" content="light">
+<link rel="stylesheet" href="css/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="top-in">
+    <a class="wordmark" href="#top" aria-label="ForensiFace, back to top">ForensiFace</a>
+    <nav aria-label="Sections">
+      <ul class="nav">
+        <li><a href="#problem">Problem</a></li>
+        <li><a href="#pipeline">Pipeline</a></li>
+        <li><a href="#demo">Demo</a></li>
+        <li><a href="#results">Results</a></li>
+        <li><a href="#custody">Custody</a></li>
+        <li><a href="#limits">Limits</a></li>
+        <li><a href="#run">Run it</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+
+<section class="sec hero" id="top" data-link="0" aria-labelledby="h-hero">
+  <div class="wrap">
+    <span class="mark" aria-hidden="true">0</span>
+    <p class="eyebrow">Research software · simulated damage only · results tag <code>final-v1</code></p>
+    <h1 id="h-hero" class="display">It keeps the frames it can trust. When there are none, it&nbsp;says&nbsp;so.</h1>
+    <div class="hero-grid">
+      <div class="hero-text">
+        <p class="lede">ForensiFace is an evidence-preserving pipeline for damaged CCTV video. It selects the most reliable frames of a face, abstains when no reliable face exists, and warns when enhancement cannot be trusted.</p>
+        <p>It does not reconstruct a face. Every file it writes is hashed into an append-only custody log, and every processed image is stamped as not original evidence.</p>
+        <p class="actions">
+          <a class="btn btn-ink" href="#results">Read the results <span class="btn-note">the main claim failed</span></a>
+          <a class="btn" href="#run">Run it locally</a>
+        </p>
+      </div>
+      <figure class="specimen" aria-labelledby="spec-cap">
+        <figcaption id="spec-cap">What the system prints, word for word</figcaption>
+        <ul class="spec-lines">
+          <li><span class="v v-stop">STOP</span> <span class="spec-t">Insufficient evidence: no reliable face. Nothing is enhanced or shown as a face.</span></li>
+          <li><span class="v v-pass">PASS</span> <span class="spec-t">RELIABLE FACE FOUND</span></li>
+          <li><span class="v v-tag">STAMP</span> <span class="spec-t">ENHANCED - NOT ORIGINAL EVIDENCE</span></li>
+          <li><span class="v v-tag">REPORT</span> <span class="spec-t">Not sufficient for identification without expert review.</span></li>
+        </ul>
+      </figure>
+    </div>
+    <p class="stamp" data-stamp="0"><span class="stamp-k">link 0 · statement</span> <span class="stamp-f">sha256 <code data-hash="0">3dcfcb04512c7512d1f1a3151a7803e370fb906acd60f0b5103a8ec45cdbba44</code></span> <span class="stamp-f">prev <code data-prev="0">0000000000000000000000000000000000000000000000000000000000000000</code></span></p>
+  </div>
+</section>
+
+<section class="sec" id="problem" data-link="1" aria-labelledby="h-problem">
+  <div class="wrap">
+    <span class="mark" aria-hidden="true">1</span>
+    <div class="split">
+      <div class="split-head">
+        <p class="eyebrow">The problem</p>
+        <h2 id="h-problem">An enhanced video is not the video the camera recorded</h2>
+      </div>
+      <div class="split-body notes">
+        <article class="note">
+          <h3>In court</h3>
+          <p>In 2024 a Washington trial court excluded AI-enhanced versions of a video from evidence in <cite>State of Washington v. Puloka</cite> (King County Superior Court). The court found that the enhancement method was not accepted in the forensic video analysis community.</p>
+          <p class="fine">This is our summary of the ruling, not legal advice. Read the ruling itself before relying on it.</p>
+        </article>
+        <article class="note">
+          <h3>In measurement</h3>
+          <p>Generative face restorers add plausible detail that was never in the frame. In this project's own pre-registered test, GFPGAN and every CodeFormer setting gave lower identity similarity than a plain bicubic enlargement of the same frame: anchor 0.671, GFPGAN 0.544, CodeFormer 0.375 to 0.550 (criterion R1).</p>
+          <p class="fine">Mean glintr100 similarity to the clean face, pooled over three held-out subjects.</p>
+        </article>
+        <p class="consequence">So ForensiFace treats enhancement as the last and optional step. The evidence is the selected original frames and the record of what was done to them.</p>
+      </div>
+    </div>
+    <p class="stamp" data-stamp="1"><span class="stamp-k">link 1 · problem</span> <span class="stamp-f">sha256 <code data-hash="1">6e985fa50ea4254e6927451298d528ee602bd726e44410b96846f57b66d5db2b</code></span> <span class="stamp-f">prev <code data-prev="1">3dcfcb04512c7512d1f1a3151a7803e370fb906acd60f0b5103a8ec45cdbba44</code></span></p>
+  </div>
+</section>
+
+<section class="sec" id="pipeline" data-link="2" aria-labelledby="h-pipeline">
+  <div class="wrap">
+    <span class="mark" aria-hidden="true">2</span>
+    <p class="eyebrow">The pipeline</p>
+    <h2 id="h-pipeline">Seven steps, each written to the custody log</h2>
+    <p class="intro">Every step works from a read-only copy of the evidence and appends an entry to a hash-chained log: the step, the file it wrote, that file's SHA-256 and the parameters used. If step 4 abstains, steps 5 and 6 stay locked: nothing is enhanced without a reliable face.</p>
+    <ol class="chain" data-anim="chain">
+      <li class="step">
+        <span class="step-n" aria-hidden="true">1</span>
+        <h3>Ingest</h3>
+        <p>Copies the evidence read-only into the case folder and records its SHA-256. Every later step works from that copy.</p>
+        <p class="logs"><span class="logs-k">logs</span> <code>case_opened</code> <code>ingest</code></p>
+      </li>
+      <li class="step">
+        <span class="step-n" aria-hidden="true">2</span>
+        <h3>Recover <span class="opt">optional</span></h3>
+        <p>For a damaged H.264 or MP4 file, rebuilds the stream GOP by GOP and drops what cannot be decoded. It recovers video frames, not faces.</p>
+        <p class="logs"><span class="logs-k">logs</span> <code>recover_input</code> <code>recover_output</code> <span class="tag">recover-v0</span></p>
+      </li>
+      <li class="step">
+        <span class="step-n" aria-hidden="true">3</span>
+        <h3>Detect/Track</h3>
+        <p>Finds faces in every frame, follows one identity and rejects detections that fail the noise, landmark, motion or identity checks.</p>
+        <p class="logs"><span class="logs-k">logs</span> <code>selection</code> <span class="file">faces.csv, frame_scores.csv</span></p>
+      </li>
+      <li class="step step-key">
+        <span class="step-n" aria-hidden="true">4</span>
+        <h3>Select</h3>
+        <p>Scores sharpness, pose, size, exposure and damage, and keeps the best 16 frames, or abstains with INSUFFICIENT EVIDENCE.</p>
+        <p class="logs"><span class="logs-k">logs</span> <code>selection</code> <span class="file">selection.json</span> <span class="tag">selector-v1</span></p>
+      </li>
+      <li class="step">
+        <span class="step-n" aria-hidden="true">5</span>
+        <h3>Fuse</h3>
+        <p>Aligns the selected frames to the best one and combines them, or falls back to that one frame if a check fails. Every export is stamped.</p>
+        <p class="logs"><span class="logs-k">logs</span> <code>export_anchor</code> <code>export_denoised</code> <code>export_fusion</code> <span class="tag">fusion-v1</span></p>
+      </li>
+      <li class="step">
+        <span class="step-n" aria-hidden="true">6</span>
+        <h3>Confidence</h3>
+        <p>Marks the pixels where restorers disagree. A warning about where not to look, not a certificate for any pixel.</p>
+        <p class="logs"><span class="logs-k">logs</span> <code>export_confidence</code> <span class="tag">confidence-v0</span></p>
+      </li>
+      <li class="step">
+        <span class="step-n" aria-hidden="true">7</span>
+        <h3>Report</h3>
+        <p>Writes an HTML report with every hash, parameter and limitation, and the sentence that no output is sufficient for identification without expert review.</p>
+        <p class="logs"><span class="logs-k">logs</span> <code>report</code></p>
+      </li>
+    </ol>
+    <p class="stamp" data-stamp="2"><span class="stamp-k">link 2 · pipeline</span> <span class="stamp-f">sha256 <code data-hash="2">842f2e8528755518b816ca774d19d1a98468ba47e0fc131c86b6076873b48926</code></span> <span class="stamp-f">prev <code data-prev="2">6e985fa50ea4254e6927451298d528ee602bd726e44410b96846f57b66d5db2b</code></span></p>
+  </div>
+</section>
+
+<section class="sec bench" id="demo" data-link="3" aria-labelledby="h-demo">
+  <div class="wrap">
+    <span class="mark" aria-hidden="true">3</span>
+    <p class="eyebrow">Try it</p>
+    <h2 id="h-demo">Damage a clip and watch the selector refuse</h2>
+    <p class="intro">A toy version of the selection rule runs in your browser on 24 frames of a drawn test chart. No face, no real footage. Choose a damage preset and a seed; the strip shows which frames it would keep, and when it abstains.</p>
+    <div class="demo">
+      <form class="demo-controls" id="demo-form" aria-describedby="demo-how">
+        <fieldset class="presets">
+          <legend>Damage preset</legend>
+          <label class="preset"><input type="radio" name="preset" value="light"><span class="preset-name">light</span><span class="preset-d">1/2 downscale, mild blur and noise</span></label>
+          <label class="preset"><input type="radio" name="preset" value="medium" checked><span class="preset-name">medium</span><span class="preset-d">1/4 downscale, blur, motion blur, noise, some occlusion and frame drops</span></label>
+          <label class="preset"><input type="radio" name="preset" value="severe"><span class="preset-name">severe</span><span class="preset-d">stronger medium, heavier block loss, cracked lens</span></label>
+          <label class="preset"><input type="radio" name="preset" value="destroyed"><span class="preset-name">destroyed</span><span class="preset-d">1/8 downscale, two lens impacts, fades to black</span></label>
+        </fieldset>
+        <div class="seed" role="group" aria-labelledby="seed-l">
+          <span id="seed-l" class="seed-l">Seed</span>
+          <button type="button" class="seed-b" data-seed="-1" aria-label="Previous seed">&minus;</button>
+          <output class="seed-v" id="seed-v" aria-live="polite" data-unhashed>42</output>
+          <button type="button" class="seed-b" data-seed="1" aria-label="Next seed">+</button>
+        </div>
+      </form>
+      <div class="verdict" id="demo-verdict" aria-live="polite" data-unhashed>
+        <p class="verdict-line">The demo needs JavaScript. Everything else on this page works without it.</p>
+      </div>
+      <figure class="strip-fig">
+        <div class="strip" id="strip" role="img" aria-label="24 damaged frames of a test chart; the verdict next to it describes the result." data-unhashed></div>
+        <figcaption>
+          <ul class="legend">
+            <li><span class="lg lg-kept" aria-hidden="true"></span>kept</li>
+            <li><span class="lg lg-rel" aria-hidden="true"></span>reliable, not needed</li>
+            <li><span class="lg lg-weak" aria-hidden="true"></span>found, below the floor</li>
+            <li><span class="lg lg-lost" aria-hidden="true"></span>not found</li>
+            <li><span class="lg lg-drop" aria-hidden="true"></span>dropped frame</li>
+          </ul>
+        </figcaption>
+      </figure>
+    </div>
+    <details class="how" id="demo-how">
+      <summary>How this toy differs from the real selector</summary>
+      <p>The toy scores each frame by how closely it still matches the clean chart. The real selector never sees a clean frame: <code>selector-v1</code> combines detector confidence, sharpness, pose, face size, exposure and a damage estimate, and drops any detection that fails its noise, landmark, motion or identity check. The toy keeps 6 of 24 frames and abstains with fewer than 3 reliable ones; its damage settings and thresholds were set by hand for illustration and were not measured. On the development clip the real selector abstained more often as the damage grew, and on <code>destroyed</code> most of the time.</p>
+    </details>
+    <p class="stamp" data-stamp="3"><span class="stamp-k">link 3 · demo</span> <span class="stamp-f">sha256 <code data-hash="3">dd4d7ee76125906e00ba01a32cda47cd336788e6c479f968d3a303cedb6a8ba9</code></span> <span class="stamp-f">prev <code data-prev="3">842f2e8528755518b816ca774d19d1a98468ba47e0fc131c86b6076873b48926</code></span></p>
+  </div>
+</section>
+
+<section class="sec" id="results" data-link="4" aria-labelledby="h-results">
+  <div class="wrap">
+    <span class="mark" aria-hidden="true">4</span>
+    <p class="eyebrow">Results</p>
+    <h2 id="h-results">The main claim failed. Here is all of it.</h2>
+    <p class="intro">Pre-registered before any held-out footage was processed (tag <code>prereg-final</code>), run once on three held-out subjects and scored by a frozen script (tag <code>scoring-v1</code>). Medium and severe presets, seeds 42-46, K=16: 30 runs, 0 abstained. Primary metric: glintr100 identity similarity to the clean face.</p>
+
+    <div class="table-scroll" tabindex="0" role="region" aria-labelledby="crit-cap">
+      <table class="crit">
+        <caption id="crit-cap">Pre-registered criteria, final test (<code>docs/final_results.md</code>)</caption>
+        <thead>
+          <tr><th scope="col">Criterion</th><th scope="col">Pre-registered rule</th><th scope="col">Verdict</th><th scope="col">Result</th></tr>
+        </thead>
+        <tbody>
+          <tr class="row-fail"><th scope="row">F1</th><td>fusion-v1 beats bicubic anchor by &gt;= +0.03 mean identity, bootstrap 95% CI excludes 0</td><td><span class="v v-fail" data-tamper>FAIL</span></td><td>gain +0.004, 95% CI [-0.002, +0.014], n=30 runs, 3 subjects</td></tr>
+          <tr><th scope="row">F2</th><td>at most 15% of runs worse than the anchor by &gt; 0.05</td><td><span class="v v-pass">PASS</span></td><td>0.0% of runs</td></tr>
+          <tr><th scope="row">F3</th><td>fusion-v1 mean identity &gt;= denoised anchor, pooled</td><td><span class="v v-pass">PASS</span></td><td>fused_v1 0.675 vs denoised anchor 0.661</td></tr>
+          <tr><th scope="row">R1</th><td>GFPGAN and every CodeFormer weight lower than the bicubic anchor, pooled</td><td><span class="v v-pass">PASS</span></td><td>anchor 0.671; gfpgan_v1.4 0.544, codeformer_w0.0 0.375, codeformer_w0.5 0.478, codeformer_w1.0 0.550</td></tr>
+          <tr><th scope="row">R2</th><td>false-match rate at a clean-crop threshold (FMR 0.1%); report only</td><td><span class="v v-tag">REPORT</span></td><td>threshold 0.292; fused_v1 6.7% false match</td></tr>
+          <tr><th scope="row">C1</th><td>restorer-disagreement AUROC &gt;= 0.65 for both presets</td><td><span class="v v-pass">PASS</span></td><td>medium 0.704 (n=15), severe 0.678 (n=15)</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="charts">
+      <figure class="chart" aria-labelledby="f1-cap">
+        <h3>F1: fusion gain over one enlarged frame</h3>
+        <div class="ci" role="img" aria-label="Gain +0.004 with 95% confidence interval from -0.002 to +0.014. The interval includes zero and stays below the required +0.03.">
+          <div class="ci-plot" aria-hidden="true">
+            <span class="ci-zero" style="left:20%"></span>
+            <span class="ci-need" style="left:80%"><span class="ci-need-l">required +0.03</span></span>
+            <span class="ci-bar" style="left:16%;width:32%"></span>
+            <span class="ci-pt" style="left:28%"><span class="ci-pt-l">+0.004</span></span>
+          </div>
+          <div class="axis" aria-hidden="true" data-axis>
+            <span style="left:0%">&minus;0.01</span><span style="left:20%">0</span><span style="left:40%">0.01</span><span style="left:60%">0.02</span><span style="left:80%">0.03</span><span style="left:100%">0.04</span>
+          </div>
+        </div>
+        <figcaption id="f1-cap">Gain in mean identity similarity (glintr100) of fusion-v1 over the bicubic anchor, with the 95% bootstrap CI over subjects: [-0.002, +0.014]. It includes 0 and never reaches the +0.03 margin. Secondary metric w600k: also FAIL, gain +0.006, 95% CI [-0.000, +0.017].</figcaption>
+      </figure>
+
+      <figure class="chart" aria-labelledby="bars-cap">
+        <h3>Identity similarity by method, pooled</h3>
+        <ul class="bars">
+          <li><span class="bar-l">fused_v1</span><span class="bar-t"><span class="bar" style="--v:0.675"></span></span><span class="bar-v">0.675</span></li>
+          <li><span class="bar-l">bicubic anchor</span><span class="bar-t"><span class="bar" style="--v:0.671"></span></span><span class="bar-v">0.671</span></li>
+          <li><span class="bar-l">denoised anchor</span><span class="bar-t"><span class="bar" style="--v:0.661"></span></span><span class="bar-v">0.661</span></li>
+          <li class="gen"><span class="bar-l">codeformer_w1.0</span><span class="bar-t"><span class="bar" style="--v:0.550"></span></span><span class="bar-v">0.550</span></li>
+          <li class="gen"><span class="bar-l">gfpgan_v1.4</span><span class="bar-t"><span class="bar" style="--v:0.544"></span></span><span class="bar-v">0.544</span></li>
+          <li class="gen"><span class="bar-l">codeformer_w0.5</span><span class="bar-t"><span class="bar" style="--v:0.478"></span></span><span class="bar-v">0.478</span></li>
+          <li class="gen"><span class="bar-l">codeformer_w0.0</span><span class="bar-t"><span class="bar" style="--v:0.375"></span></span><span class="bar-v">0.375</span></li>
+        </ul>
+        <div class="axis axis-bars" aria-hidden="true" data-axis>
+          <span style="left:0%">0</span><span style="left:20%">0.2</span><span style="left:40%">0.4</span><span style="left:60%">0.6</span><span style="left:80%">0.8</span><span style="left:100%">1.0</span>
+        </div>
+        <figcaption id="bars-cap">Mean identity similarity to the clean face (glintr100 cosine, 0 to 1), pooled over 3 subjects, 2 presets and 5 seeds. Hatched bars are generative restorers (R1: all below the anchor).</figcaption>
+      </figure>
+    </div>
+
+    <div class="results-more">
+      <div class="table-scroll" tabindex="0" role="region" aria-labelledby="subj-cap">
+        <table class="small">
+          <caption id="subj-cap">fused_v1 gain per subject, both presets (10 runs each)</caption>
+          <thead><tr><th scope="col">Subject</th><th scope="col">vs bicubic anchor (F1)</th><th scope="col">vs denoised anchor (F3)</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">S1 clip3</th><td>+0.011</td><td>+0.015</td></tr>
+            <tr><th scope="row">S2 person2</th><td>-0.002</td><td>+0.015</td></tr>
+            <tr><th scope="row">S3 person3</th><td>+0.002</td><td>+0.010</td></tr>
+          </tbody>
+        </table>
+        <p class="fine">No subject reaches the +0.03 F1 margin. For person2 the gain over the anchor is negative. Only 3 subjects, so the bootstrap rests on 3 independent units.</p>
+      </div>
+      <div class="signals">
+        <h3>What did work: a warning signal</h3>
+        <p>Where restorers disagree, pixel errors are high. The disagreement map reached AUROC 0.704 on medium and 0.678 on severe damage (C1, threshold 0.65). It tells an examiner where not to trust an enhanced image. It does not certify the rest.</p>
+        <h3>False matches</h3>
+        <p>At a threshold of 0.292 (FMR 0.1% on clean crops), 6.7% of fused_v1 outputs matched another subject (R2, reported only). With 30 runs that is a handful of outputs, and the threshold rests on 300 non-independent pairs.</p>
+      </div>
+    </div>
+
+    <details class="how">
+      <summary>R2 table: false matches for every method</summary>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="R2 false-match table">
+        <table class="small">
+          <thead><tr><th scope="col">Method</th><th scope="col">False match (any other subject)</th><th scope="col">Matches own subject</th><th scope="col">Outputs with a face</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">fused_v1</th><td>6.7%</td><td>90.0%</td><td>28 of 30</td></tr>
+            <tr><th scope="row">denoised_anchor</th><td>6.7%</td><td>86.7%</td><td>28 of 30</td></tr>
+            <tr><th scope="row">bicubic_128</th><td>6.7%</td><td>90.0%</td><td>28 of 30</td></tr>
+            <tr><th scope="row">gfpgan_v1.4</th><td>3.3%</td><td>73.3%</td><td>30 of 30</td></tr>
+            <tr><th scope="row">codeformer_w0.0</th><td>0.0%</td><td>63.3%</td><td>29 of 30</td></tr>
+            <tr><th scope="row">codeformer_w0.5</th><td>3.3%</td><td>73.3%</td><td>28 of 30</td></tr>
+            <tr><th scope="row">codeformer_w1.0</th><td>3.3%</td><td>80.0%</td><td>28 of 30</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </details>
+
+    <div class="recovery" data-source="REPORT2.md">
+      <h3>File recovery, development clip only (not pre-registered)</h3>
+      <p>Recover rebuilds a corrupted video file, GOP by GOP. A frame that decodes can still be wrong, so the honest numbers are the bit-identical share and the share of frames that still hold a detectable face.</p>
+      <div class="table-scroll" tabindex="0" role="region" aria-labelledby="rec-cap">
+        <table class="small">
+          <caption id="rec-cap">Development clip, 402 frames, GOP 30 (<code>REPORT2.md</code>, <code>docs/recovery_eval.md</code>)</caption>
+          <thead><tr><th scope="col">Damage</th><th scope="col">Recovered</th><th scope="col">Bit-identical</th><th scope="col">Frames with a face (vs clean)</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">tail cut, 50% kept</th><td>52%</td><td>52%</td><td>54%</td></tr>
+            <tr><th scope="row">header 16 KB zeroed</th><td>93%</td><td>93%</td><td>92%</td></tr>
+            <tr><th scope="row">MP4 index destroyed</th><td>100%</td><td>100%</td><td>100%</td></tr>
+            <tr><th scope="row">100 bytes flipped</th><td>100%</td><td>13%</td><td>69%</td></tr>
+            <tr><th scope="row">1000 bytes flipped</th><td>98%</td><td>0%</td><td>1%</td></tr>
+            <tr><th scope="row">20 x 4 KB zeroed</th><td>93%</td><td>50%</td><td>81%</td></tr>
+            <tr><th scope="row">80 x 4 KB deleted (MP4)</th><td>64%</td><td>10%</td><td>33%</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <p class="stamp" data-stamp="4"><span class="stamp-k">link 4 · results</span> <span class="stamp-f">sha256 <code data-hash="4">bf0ef42e120f5487385053be7c9c074b6c927cc60a70e711da500393538254a5</code></span> <span class="stamp-f">prev <code data-prev="4">dd4d7ee76125906e00ba01a32cda47cd336788e6c479f968d3a303cedb6a8ba9</code></span></p>
+  </div>
+</section>
+
+<section class="sec" id="custody" data-link="5" aria-labelledby="h-custody">
+  <div class="wrap">
+    <span class="mark" aria-hidden="true">5</span>
+    <p class="eyebrow">Chain of custody</p>
+    <h2 id="h-custody">Every file hashed, every step logged, every check repeatable</h2>
+    <div class="split">
+      <div class="split-head">
+        <p>The local dashboard copies the evidence read-only, hashes it and appends one entry per file it writes to a hash-chained log. <strong>Verify integrity</strong> re-hashes every file and the chain: a changed file, a missing file or an edited log line shows as a mismatch.</p>
+        <p>It runs on 127.0.0.1 only and needs no network once the face model has been fetched. Generative restorers are off by default, and when they are on their output is stamped.</p>
+      </div>
+      <div class="split-body verifier">
+        <h3>This page is chained the same way</h3>
+        <p>Each section ends with the SHA-256 of its own text and the hash of the section before it. Check them here, then change one word in the Results table and check again.</p>
+        <div class="verifier-actions">
+          <button type="button" class="btn btn-ink" id="verify-btn" data-unhashed>Verify this page</button>
+          <button type="button" class="btn" id="tamper-btn" aria-pressed="false" data-unhashed>Flip F1 from FAIL to PASS</button>
+        </div>
+        <div class="ledger" id="ledger" aria-live="polite" data-unhashed>
+          <p class="ledger-empty">Not checked yet. The check runs in your browser; nothing is sent anywhere.</p>
+        </div>
+      </div>
+    </div>
+    <div class="shots">
+      <figure class="shot shot-wide">
+        <a href="img/custody.webp"><img src="img/custody.webp" width="1280" height="800" decoding="async" alt="Dashboard Custody tab. A banner reads PASS: INTEGRITY VERIFIED, 21 files re-hashed, all match, 124 log entries, chain intact. Below it, a ledger table lists log entries with sequence number, UTC time, step, role, file name, SHA-256 and parameters."></a>
+        <figcaption>Custody: after <em>Verify integrity</em>, with the append-only ledger below.</figcaption>
+      </figure>
+      <figure class="shot">
+        <a href="img/case.webp"><img src="img/case.webp" width="1280" height="800" decoding="async" alt="Dashboard Case tab for case DEMO-1: examiner, notes, evidence copy path and SHA-256 on the left; the seven-step processing chain with each step's state and the list of watermarked exports on the right; the latest custody entries at the bottom."></a>
+        <figcaption>Case: evidence hash, chain state per step, stamped exports.</figcaption>
+      </figure>
+      <figure class="shot">
+        <a href="img/demo-tab.webp"><img src="img/demo-tab.webp" width="1280" height="720" decoding="async" alt="Dashboard Demo tab, marked training only, not casework: an upload field for a clean video, a damage preset menu set to medium, a seed field set to 42, a Run demo button, and a table of the five steps the demo runs."></a>
+        <figcaption>Demo: damages a clean video for training, never casework.</figcaption>
+      </figure>
+    </div>
+    <p class="fine">Screenshots of the dashboard (tag <code>ui-v2.2</code>) on the development case DEMO-1. Only screens without a face are shown.</p>
+    <p class="stamp" data-stamp="5"><span class="stamp-k">link 5 · custody</span> <span class="stamp-f">sha256 <code data-hash="5">dccbbe3229176cc2e1a0ea28f02dc154107427f3a3a75d27f08ac3b1dc43d2e2</code></span> <span class="stamp-f">prev <code data-prev="5">bf0ef42e120f5487385053be7c9c074b6c927cc60a70e711da500393538254a5</code></span></p>
+  </div>
+</section>
+
+<section class="sec" id="limits" data-link="6" aria-labelledby="h-limits">
+  <div class="wrap">
+    <span class="mark" aria-hidden="true">6</span>
+    <p class="eyebrow">Limitations and responsible use</p>
+    <h2 id="h-limits">What it cannot tell you</h2>
+    <ul class="limits">
+      <li><strong>Simulated damage only.</strong> The noise, blur, block artefacts, cracks and dropped frames come from a simulator, not from real CCTV. Every result on this page, the final test included, is on simulated damage.</li>
+      <li><strong>No real DVR formats tested.</strong> Recovery was evaluated on H.264 streams from one x264 setting. Proprietary DVR containers, H.265, MJPEG, B-frames, open GOPs and multi-slice pictures are untested.</li>
+      <li><strong>Three held-out subjects.</strong> The subject-level bootstrap rests on three independent units, and S1 is the same person as the development clips, so it is not fully held out.</li>
+      <li><strong>Hand-set thresholds.</strong> Selection weights and checks were tuned or calibrated on one development clip.</li>
+      <li><strong>Non-commercial model licences.</strong> InsightFace's pretrained models are for non-commercial research only. CodeFormer is under the S-Lab License (non-commercial). GFPGAN includes non-commercial components. No weights are redistributed.</li>
+      <li><strong>One machine.</strong> The dashboard has been checked on one Windows laptop.</li>
+    </ul>
+    <p class="use">Use it to decide which frames deserve an examiner's time, and to document what was done to them. Do not treat an enhanced image as evidence of who someone is.</p>
+    <p class="disclaimer">Not sufficient for identification without expert review.</p>
+    <p class="stamp" data-stamp="6"><span class="stamp-k">link 6 · limits</span> <span class="stamp-f">sha256 <code data-hash="6">7c510ee2bd9efb257f805cabcc02e22a3878194ccd6daf7c21997a6407136924</code></span> <span class="stamp-f">prev <code data-prev="6">dccbbe3229176cc2e1a0ea28f02dc154107427f3a3a75d27f08ac3b1dc43d2e2</code></span></p>
+  </div>
+</section>
+
+<section class="sec" id="run" data-link="7" aria-labelledby="h-run">
+  <div class="wrap">
+    <span class="mark" aria-hidden="true">7</span>
+    <p class="eyebrow">Run it</p>
+    <h2 id="h-run">Run it on your own machine</h2>
+    <div class="run-grid">
+      <div class="run-steps">
+        <h3>Install, test, start</h3>
+        <p>Windows, Python 3.11, from the repository folder. Downloads are large: the CUDA PyTorch wheel is several GB.</p>
+        <pre class="code"><code>py -3.11 -m venv venv
+venv\Scripts\python -m pip install --upgrade pip
+venv\Scripts\python -m pip install -r requirements.txt
+venv\Scripts\python -m pip uninstall -y onnxruntime onnxruntime-gpu
+venv\Scripts\python -m pip install --no-deps onnxruntime-gpu==1.32.0</code></pre>
+        <pre class="code"><code>venv\Scripts\python -m pytest -q</code></pre>
+        <p class="fine">Tests that need model weights, the restorer code or local clips skip themselves.</p>
+        <pre class="code"><code>venv\Scripts\python -c "from forensiface.detect.detector import FaceDetector; FaceDetector()"
+run_dashboard.bat</code></pre>
+        <p>The first command fetches the face model once (InsightFace <code>buffalo_l</code>, non-commercial research licence). Then open <code>127.0.0.1:8501</code> in a browser. To see an abstention, open a case with <code>data\sample\sample_no_face.mp4</code>: a drawn corridor with moving boxes and no person. The selector should answer INSUFFICIENT EVIDENCE, and that is the correct result.</p>
+      </div>
+      <div class="run-tree">
+        <h3>Repository</h3>
+<pre class="tree"><code>app/               Streamlit entry point
+data/sample/       synthetic clip, no person
+docs/              pre-registrations, results, reviews
+scripts/           simulate, select, score, recover
+src/forensiface/
+  damage/          CCTV damage simulator
+  detect/          detection and tracking
+  select/          quality scores, abstention
+  restore/         bicubic, GFPGAN, CodeFormer
+  fuse/            multi-frame fusion
+  confidence/      disagreement maps
+  recover/         GOP-by-GOP file recovery
+  app/             dashboard, custody, report
+tests/             pytest suite
+website/           this page
+run_dashboard.bat</code></pre>
+      </div>
+    </div>
+    <div class="table-scroll" tabindex="0" role="region" aria-labelledby="tags-cap">
+      <table class="small tags">
+        <caption id="tags-cap">Git tags. Frozen tags are not changed; a change needs a new tag and a new run.</caption>
+        <thead><tr><th scope="col">Tag</th><th scope="col">What it marks</th></tr></thead>
+        <tbody>
+          <tr><th scope="row"><code>selector-v1</code></th><td>Frozen best-frame selector (Step 2)</td></tr>
+          <tr><th scope="row"><code>fusion-v0</code></th><td>Multi-frame fusion as pre-registered; its hypotheses failed</td></tr>
+          <tr><th scope="row"><code>fusion-v1</code></th><td>Fusion development round: criteria passed, mostly through fallback to one frame</td></tr>
+          <tr><th scope="row"><code>confidence-v0</code></th><td>Confidence maps (Step 5)</td></tr>
+          <tr><th scope="row"><code>prereg-final</code></th><td>Final test pre-registration, written before held-out footage was processed</td></tr>
+          <tr><th scope="row"><code>scoring-v1</code></th><td>Frozen scoring script for the final test</td></tr>
+          <tr><th scope="row"><code>final-v1</code></th><td>Final test run once and scored: F1 FAIL; F2, F3, R1, C1 PASS</td></tr>
+          <tr><th scope="row"><code>recover-v0</code></th><td>Corrupted H.264/MP4 recovery</td></tr>
+          <tr><th scope="row"><code>dashboard-v0</code></th><td>First local dashboard with custody log</td></tr>
+          <tr><th scope="row"><code>ui-v1</code> to <code>ui-v2.2</code></th><td>Dashboard presentation only; no pipeline change</td></tr>
+          <tr><th scope="row"><code>site-v1</code></th><td>This page</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="stamp" data-stamp="7"><span class="stamp-k">link 7 · run</span> <span class="stamp-f">sha256 <code data-hash="7">8f7ca490159fd8603ca9b74a1a90d6d965232e52385d813529dca50d6b71c187</code></span> <span class="stamp-f">prev <code data-prev="7">7c510ee2bd9efb257f805cabcc02e22a3878194ccd6daf7c21997a6407136924</code></span></p>
+  </div>
+</section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <p class="foot-head">Chain head <code id="chain-head">8f7ca490159fd8603ca9b74a1a90d6d965232e52385d813529dca50d6b71c187</code></p>
+    <p>ForensiFace is research software. This page makes no network requests: no analytics, no fonts or scripts from elsewhere. Fonts: Archivo, Public Sans and IBM Plex Mono under the SIL Open Font License 1.1 (<a href="fonts/OFL-Archivo.txt">Archivo</a>, <a href="fonts/OFL-PublicSans.txt">Public Sans</a>, <a href="fonts/OFL-IBMPlexMono.txt">IBM Plex Mono</a>).</p>
+  </div>
+</footer>
+
+<script src="js/sha256.js"></script>
+<script src="js/demo-core.js"></script>
+<script src="js/site.js"></script>
+</body>
+</html>
