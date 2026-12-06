@@ -206,3 +206,15 @@ Not stopped again: free RAM was above 6 GB.
   3_custody_integrity.png (1440x900, after Verify integrity: 21 files, 124 entries, chain intact).
   Headless Chrome via DevTools on DEMO-1, same file names. Face-free screens only (no viewer).
 - Page loads and the Verify click added verify_integrity entries to DEMO-1's log (git-ignored).
+
+## Showcase website, Phase 1: plan (2026-12-06)
+- docs/WEBSITE_PLAN.md written before any site code. Concept: the page is its own custody log
+  (each section stamped with the SHA-256 of its text and the previous link; a verifier re-hashes
+  in the browser). Rejected: light-table hero, dark one-accent page, cream broadsheet.
+- Decision: fonts Archivo (display, variable width), Public Sans (text), IBM Plex Mono (mono), all
+  SIL OFL 1.1, latin WOFF2 taken from the Fontsource npm packages (npm pack, one-time fetch at
+  build time; the site itself makes no request). No fontTools in the venv, so no own subsetting.
+- Decision: the damage demo draws a synthetic test chart, not a face, and is labelled a toy model
+  that knows the clean chart (the real selector does not).
+- Pending dashboard-screenshot work from the previous session was checked face-free and committed
+  first (4981f5f).
