@@ -6,6 +6,7 @@ The logic is in src/forensiface/app/; this file is the page. The frozen pipeline
 fusion-v1, confidence-v0) is called, never changed.
 """
 
+import json
 import runpy
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,6 +19,7 @@ from forensiface.app.custody import CaseLog
 from forensiface.app.version import software_version
 from forensiface.app.watermark import AI_GENERATED, export_image, stamp
 from forensiface.detect.detector import PROJECT_ROOT
+from forensiface.recover import recover
 
 DEMO_CLIP = PROJECT_ROOT / "data" / "raw" / "me_walk_half.mp4"
 GENERATIVE_WARNING = ("Generative restorers invent plausible detail. The result can look convincing "
@@ -64,7 +66,7 @@ def tab_case() -> None:
     case_id = st.text_input("Case ID", help="letters, digits, '_', '-', '.'")
     examiner = st.text_input("Examiner name")
     notes = st.text_area("Notes")
-    upload = st.file_uploader("Evidence video", type=["mp4", "avi", "mov", "mkv", "m4v"])
+    upload = st.file_uploader("Evidence video", type=["mp4", "avi", "mov", "mkv", "m4v", "h264", "264"])
     st.caption("The video is copied into evidence/<case>/ as a read-only file and hashed. Nothing "
                "leaves this computer.")
     if st.button("Open case and store evidence", disabled=not (case_id and examiner and upload)):
@@ -80,6 +82,41 @@ def tab_case() -> None:
         st.rerun()
 
 
+def tab_recover() -> None:
+    c = need_case()
+    if not c:
+        return
+    st.write("For a damaged recording (lost tail, destroyed header or index, flipped or missing "
+             "bytes): find the H.264 data, cut it into GOPs, decode each on its own and skip the "
+             "ones that cannot be decoded. Works on a copy; the evidence file is only read. Upload "
+             "the damaged file as the evidence in the Case tab (.h264 or .mp4).")
+    out = c["work"] / "recovery"
+    if not out.exists():
+        if st.button("Run recovery"):
+            with st.spinner("Scanning, splitting into GOPs and decoding each one..."):
+                try:
+                    recovered = recover.recover(c["video"], out, log_of(c))
+                except OSError as error:
+                    st.error(f"Recovery failed: {error}")
+                    return
+            st.rerun()
+        return
+    found = json.loads((out / "recovery_report.json").read_text(encoding="utf-8"))
+    if not found["frames_recovered"]:
+        st.error("NOTHING RECOVERED. " + " ".join(found["notes"][:1]))
+    else:
+        st.success(f"Recovered {found['frames_recovered']} of {found['frames_expected']} pictures in "
+                   f"{found['gops_ok']} intact and {found['gops_partial']} partial GOPs "
+                   f"({found['gops_undecodable']} undecodable).")
+        c["analysis_source"] = Path(found["recovered_stream"])
+    st.write(f"Format: {found['format']}. SPS found: {found['sps_found']}, PPS found: "
+             f"{found['pps_found']}. Bytes outside any GOP: {found['bytes_outside_gops']}.")
+    for note in found["notes"]:
+        st.caption(note)
+    st.dataframe(pd.DataFrame(found["gops"]))
+    st.caption("The recovered stream is used by the Analysis tab.")
+
+
 def tab_analysis() -> None:
     c = need_case()
     if not c:
@@ -87,11 +124,12 @@ def tab_analysis() -> None:
     run_dir = c["work"] / "analysis"
     if not run_dir.exists():
         st.write("Runs the frozen selector (selector-v1, default settings, K=16). A 720p clip takes "
-                 "a few minutes.")
+                 "a few minutes." + (" Input: the recovered stream." if c.get("analysis_source")
+                                     else ""))
         if st.button("Run analysis"):
             bar = st.progress(0.05, "Finding faces, scoring frames, selecting the best 16...")
             try:
-                analysis.run_selection(c["video"], run_dir, log_of(c))
+                analysis.run_selection(c.get("analysis_source", c["video"]), run_dir, log_of(c))
             except analysis.AnalysisError as error:
                 st.error(str(error))
                 return
@@ -289,9 +327,9 @@ def sidebar() -> None:
 
 sidebar()
 st.title("ForensiFace: evidence enhancement with chain of custody")
-for tab, page in zip(st.tabs(["Case", "Analysis", "Evidence output", "Confidence", "Demo", "Custody",
-                              "Report"]),
-                     (tab_case, tab_analysis, tab_output, tab_confidence, tab_demo, tab_custody,
-                      tab_report)):
+for tab, page in zip(st.tabs(["Case", "Recover", "Analysis", "Evidence output", "Confidence", "Demo",
+                              "Custody", "Report"]),
+                     (tab_case, tab_recover, tab_analysis, tab_output, tab_confidence, tab_demo,
+                      tab_custody, tab_report)):
     with tab:
         page()

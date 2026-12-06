@@ -12,13 +12,19 @@ Resume: "read PROGRESS.md and continue". Work in `C:/forensiface` only, with
   analysis, enhance, report), `app/streamlit_app.py`, `.streamlit/config.toml`. Tests pass.
   End-to-end run on `data/raw/me_walk_half.mp4` (case DEMO-1, 99 s): custody log verified.
 
+- Phase 1 committed `da468e8`, tag `dashboard-v0`.
+- Phase 2: `src/forensiface/recover/` (corrupt.py, recover.py), `tests/test_recover.py` (16 tests),
+  `scripts/eval_recovery.py`, `docs/recovery_eval.md` + `.png` (dev clip, 67 runs), Recover tab.
+  Full suite 216 passed. End-to-end: corrupted .h264 -> recovery -> Analysis, log verifies.
+  Uses the ffmpeg binary on PATH only to ENCODE test/eval streams (not needed at run time); decoding
+  is OpenCV's bundled FFmpeg. No new Python package.
+
 ## In progress
-- Phase 1: full pytest, commit, tag `dashboard-v0`.
+- Phase 2: commit, tag `recover-v0`.
 
 ## Next
-- Phase 2: `src/forensiface/recover/` (corrupt.py, recover.py), evaluation table + plot, Recover
-  tab, tag `recover-v0`.
-- Phase 3: README, `REPORT2.md`, final PROGRESS.md.
+- Phase 3: README (install, dashboard, frozen, limitations, licences), check licence notes in
+  `docs/DATA_AND_ETHICS.md`, `REPORT2.md` (max 1 page), final PROGRESS.md.
 
 ## Problems / assumptions
 - The held-out clips (`clip3_original.mp4`, `person*_original.mp4`) do not exist; never opened.
