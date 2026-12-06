@@ -65,10 +65,11 @@ The model weights are downloaded by the scripts and are not redistributed in thi
 ## Consent record, final test (subject IDs only)
 
 Recorded 2026-12-06 from the developer's statement in the session. A subject without a recorded
-"yes" is excluded from the final test.
+"yes" is excluded from the final test. S2 and S3 were first recorded as not given (unfilled
+placeholders) and updated the same day when the developer confirmed "yes".
 
 | Subject | File | Consent | Date given | Source |
 |---|---|---|---|---|
 | S1 (developer) | clip3_original.mp4 | yes | 2026-12-06 | direct file |
-| S2 | person2_original.mp4 | NOT RECORDED (the statement left "[yes/no]" unfilled); excluded | not recorded | not recorded |
-| S3 | person3_original.mp4 | NOT RECORDED (the statement left "[yes/no]" unfilled); excluded | not recorded | not recorded |
+| S2 | person2_original.mp4 | yes (confirmed by the developer 2026-12-06) | not given (statement left "[YYYY-MM-DD]") | not given (statement left the choice unfilled); WhatsApp recompression not ruled out |
+| S3 | person3_original.mp4 | yes (confirmed by the developer 2026-12-06) | not given (statement left "[YYYY-MM-DD]") | not given (statement left the choice unfilled); WhatsApp recompression not ruled out |
