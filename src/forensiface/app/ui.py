@@ -49,7 +49,8 @@ html, body, .stApp {font-variant-numeric: tabular-nums;}
 h1, h2, h3, h4 {font-weight: 600; letter-spacing: 0;}
 code, pre, .ff-mono {font-family: var(--mono);}
 .st-key-header {border-bottom: 1px solid var(--rule); padding-bottom: 8px; margin-bottom: 4px;}
-.st-key-header p {margin: 0; padding-top: 4px;}
+.st-key-header p {margin: 0; padding-top: 0;}
+.st-key-header [data-testid="stMarkdownContainer"] {margin-bottom: 0;}
 .st-key-header button {min-height: 30px; padding-top: 2px; padding-bottom: 2px;}
 .ff-hdr {font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis;}
@@ -94,6 +95,14 @@ table.ff-ledger td.ff-wrap {white-space: normal; word-break: break-all; min-widt
 pre.ff-params {font-size: 12px; color: var(--text); background: none; margin: 0 0 4px 16px;
   padding: 0; white-space: pre-wrap;}
 .st-key-rail [data-testid="stRadio"] label p {font-size: 14px;}
+.st-key-rail [data-testid="stElementContainer"]:has([data-testid="stRadio"]),
+.st-key-rail [data-testid="stRadio"], .st-key-rail [role="radiogroup"] {width: 100%;}
+.st-key-rail [role="radiogroup"] > div {flex-direction: row; align-items: center;
+  justify-content: space-between; gap: 8px; width: 100%; border-bottom: 1px solid var(--rule);}
+.st-key-rail [data-testid="stRadioCaption"] {padding: 0; margin: 0;}
+.st-key-rail [data-testid="stCaptionContainer"] {opacity: 1;}
+.st-key-rail [data-testid="stCaptionContainer"] p {font-family: var(--mono); font-size: 12px; margin: 0;
+  color: var(--muted);}
 </style>"""
 
 # ---------------------------------------------------------------- icons and status lines
@@ -257,6 +266,7 @@ def stepper_html(states: dict[str, str], current: str | None = None) -> str:
 CHAIN = (("ingest", "Ingest"), ("recover", "Recover"), ("detect", "Detect/Track"),
          ("select", "Select"), ("fuse", "Fuse"), ("confidence", "Confidence"), ("report", "Report"))
 CHAIN_WORDS = ("done", "ready", "skipped", "locked")
+STATE_COLOUR = {"done": "pass", "ready": "text", "skipped": "muted", "locked": "muted"}
 ASSISTANT = {
     "ingest": ("Copies the evidence read-only into the case folder and records its SHA-256; every "
                "later step works from that copy. Do not trust a result if the integrity check "
@@ -339,6 +349,15 @@ def chain_params(case: dict | None, selection: dict | None = None, recovery: dic
     }
 
 
+def rail_state_css(states: dict[str, str]) -> str:
+    """Per-option colour for the chain radio's state captions. The word is the caption itself, so
+    the state is never colour alone; ``done`` is blue, ``ready`` full text, the others muted."""
+    rules = "".join(
+        f'.st-key-rail [role="radiogroup"] > div:nth-child({n}) [data-testid="stCaptionContainer"] p '
+        f'{{color: {PALETTE[STATE_COLOUR[states[key]]]};}}\n' for n, (key, _) in enumerate(CHAIN, 1))
+    return f"<style>\n{rules}</style>"
+
+
 def params_text(params: dict) -> str:
     width = max((len(k) for k in params), default=0)
     return "\n".join(f"{k.ljust(width)} = {v}" for k, v in params.items())
@@ -378,7 +397,8 @@ TIMELINE_STYLE = {  # (palette colour, bar height as a share of the track, patte
 }
 TIMELINE_LEGEND = ("face: full-height blue bar; no face: short grey bar; rejected false face: "
                    "half-height orange hatched bar; abstained: full-height orange cross-hatched bar; "
-                   "white marks above: selected frames; white line: current frame.")
+                   "white marks above: selected frames; wide white line with a triangle head: "
+                   "current frame.")
 
 
 def bin_labels(labels: list[str], bins: int) -> list[str]:
@@ -431,8 +451,12 @@ def timeline_image(labels: list[str], selected: list[int], fps: float, width: in
         x = int(index * (width - 1) / max(n - 1, 1))
         cv2.line(image, (x, 1), (x, marks_h - 1), (255, 255, 255), 1)
     if current is not None and labels:
-        x = int(current * (width - 1) / max(n - 1, 1))
-        cv2.line(image, (x, marks_h), (x, base), (255, 255, 255), 1)
+        # 3 px wide with a triangle head, kept inside the image: at frame 0 a 1 px line on the edge
+        # under a selected-frame mark could not be seen (UI_REVIEW round 3).
+        x = min(max(int(current * (width - 1) / max(n - 1, 1)), 1), width - 2)
+        image[marks_h:base, x - 1:x + 2] = 255
+        head = np.array([[x - 5, marks_h], [x + 5, marks_h], [x, marks_h + 7]], np.int32)
+        cv2.fillPoly(image, [head], (255, 255, 255))
     for x, text in axis_ticks(len(labels), fps, width):
         cv2.line(image, (x, base), (x, base + 4), _bgr("muted"), 1)
         cv2.putText(image, text, (min(x + 3, width - 8 * len(text)), base + 18), cv2.FONT_HERSHEY_SIMPLEX,

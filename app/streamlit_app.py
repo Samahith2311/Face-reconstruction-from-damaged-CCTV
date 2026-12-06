@@ -28,6 +28,13 @@ from forensiface.recover import recover
 
 DEMO_CLIP = PROJECT_ROOT / "data" / "raw" / "me_walk_half.mp4"
 SCREENS = {"workstation": "Workstation", "custody": "Custody", "case": "Case", "demo": "Demo"}
+DEMO_STEPS = [("1. damage", "simulator preset and seed on a copy; the clean video is not changed"),
+              ("2. select", "selector-v1, best 16 frames, or abstain (then nothing more runs)"),
+              ("3. baselines", "fusion-v0 and the restorers (bicubic, GFPGAN, CodeFormer) on the anchor"),
+              ("4. fuse", "fusion-v1 (frozen)"),
+              ("5. confidence", "confidence-v0 maps, scored against the clean frames"),
+              ("output", "one comparison grid, stamped AI-GENERATED (it holds generative output), "
+                         "logged in outputs/demo/custody_log.jsonl")]
 GENERATIVE_HELP = ("GFPGAN and CodeFormer invent plausible facial detail. Their output can look "
                    "convincing and belong to another person. Off by default; when on, every output is "
                    "stamped: " + AI_GENERATED)
@@ -202,10 +209,11 @@ def chain_rail(c: dict, states: dict, params: dict) -> str:
     names = dict(ui.CHAIN)
     with st.container(key="rail"):
         section("Processing chain")
-        step = st.radio("Processing chain", [k for k, _ in ui.CHAIN], key="chain_step",
-                        label_visibility="collapsed",
-                        format_func=lambda k: f"{[x for x, _ in ui.CHAIN].index(k) + 1}. {names[k]}  "
-                                              f"[{states[k]}]")
+        keys = [k for k, _ in ui.CHAIN]
+        html(ui.rail_state_css(states))  # state word styled apart from the step name (round 3)
+        step = st.radio("Processing chain", keys, key="chain_step", label_visibility="collapsed",
+                        format_func=lambda k: f"{keys.index(k) + 1}. {names[k]}",
+                        captions=[states[k] for k in keys])
         section(f"Parameters: {names[step]}")
         html(ui.kv_table(list(params[step].items()), ui.PARAM_HELP))
         with st.expander("Parameters of every step"):
@@ -637,15 +645,28 @@ def custody_screen() -> None:
 def case_screen() -> None:
     c = case()
     if c:
-        section("Open case")
-        html(ui.kv_table([("case", c["case_id"]), ("examiner", c["examiner"]), ("notes", c.get("notes") or "-"),
-                          ("evidence copy", c["video"]), ("sha256", c["sha256"])]))
-        st.caption("To open or reopen another case, close this one first. Work on this case is in the "
-                   "Workstation tab.")
-        if st.button("Close case (all files are kept)", key="close_case"):
-            st.session_state.clear()
-            st.query_params.clear()
-            st.rerun()
+        left, right = st.columns([3, 2], gap="large")
+        with left:
+            section("Open case")
+            html(ui.kv_table([("case", c["case_id"]), ("examiner", c["examiner"]),
+                              ("notes", c.get("notes") or "-"), ("evidence copy", c["video"]),
+                              ("sha256", c["sha256"])]))
+            st.caption("To open or reopen another case, close this one first. Work on this case is in the "
+                       "Workstation tab.")
+            if st.button("Close case (all files are kept)", key="close_case"):
+                st.session_state.clear()
+                st.query_params.clear()
+                st.rerun()
+        with right:  # round 3: the screen was one short table above a large empty area
+            section("Processing chain")
+            states = ui.chain_states(c, load(c)[0])
+            html(ui.kv_table([(f"{n}. {name}", states[key]) for n, (key, name) in enumerate(ui.CHAIN, 1)]))
+            section(f"Exports: {len(c['exports'])}")
+            html(ui.ledger_html([{"output": t, "file": Path(p).name} for t, p in c["exports"][-6:]],
+                                ("output", "file")) if c["exports"] else "<p>None yet.</p>")
+        section("Latest custody entries (all of them are in the Custody tab)")
+        html(ui.ledger_html(ui.custody_rows(log_of(c).entries())[-6:],
+                            ("seq", "time (UTC)", "step", "role", "file")))
         return
     section("New case")
     left, right = st.columns(2)
@@ -699,10 +720,23 @@ def demo_screen() -> None:
     preset = left.selectbox("Damage preset", ["medium", "severe"], help="Noise, blur, blocks, cracks and "
                             "dropped frames at two strengths.")
     seed = right.number_input("Seed", 0, 10**6, 42, help="Same seed, same damage.")
+    run_clicked = False
     if not upload and not DEMO_CLIP.is_file():
         st.info("Add a clean video to start.")
-        return
-    if st.button("Run demo (a few minutes)", key="run_demo"):
+    else:
+        run_clicked = st.button("Run demo (a few minutes)", key="run_demo")
+    left, right = st.columns([3, 2], gap="large")  # round 3: say what runs instead of empty space
+    with left:
+        section("What the demo runs")
+        html(ui.kv_table(DEMO_STEPS))
+    with right:
+        demo_root = PROJECT_ROOT / "outputs" / "demo"
+        runs = sorted((p.name for p in demo_root.glob("*") if p.is_dir()), reverse=True) \
+            if demo_root.is_dir() else []
+        section(f"Earlier demo runs: {len(runs)}")
+        html(ui.ledger_html([{"folder (outputs/demo/)": r} for r in runs[:8]], ("folder (outputs/demo/)",))
+             if runs else "<p>None yet.</p>")
+    if run_clicked:
         demo = PROJECT_ROOT / "outputs" / "demo"
         demo.mkdir(parents=True, exist_ok=True)
         video = DEMO_CLIP

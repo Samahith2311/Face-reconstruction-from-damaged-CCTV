@@ -141,3 +141,16 @@ Not stopped again: free RAM was above 6 GB.
   in person, 2026-12-06, direct file, dashboard demo only; file stays on the developer's laptop.
 - S5 is not part of final-v1 and is in no result in docs/final_results.md. No code, frozen file
   or video touched.
+
+## ui-v2.2: round-3 dashboard defects (2026-12-06)
+- Header: Streamlit's markdown container has margin-bottom -14px; header text sat ~9 px below the
+  button text. Set to 0 in the header CSS. Measured midlines within 0.6 px (1440x900, 1280x720).
+- Chain rail: state word moved from the label ("[done]") to the radio caption, same row,
+  right-aligned, coloured per state by `ui.rail_state_css` (word kept: never colour alone).
+- Short screens: Case shows chain states, exports, last 6 custody entries; Demo shows what runs
+  and earlier run folders (names only, no images: no faces on these screens).
+- Timeline: current frame 3 px wide + triangle head, clamped inside the image (visible at frame 0).
+- Decision: the docs/screenshots/ PNGs were not retaken. Checks: headless Chrome via DevTools on
+  DEMO-1 (page loads logged verify_integrity entries in DEMO-1's log, as before). AppTest suite
+  and new tests in tests/test_ui_v2.py. Safety behaviour (watermarks, generative off by default,
+  offline, custody logging, report disclaimer) untouched. Frozen diff vs selector-v1 empty.

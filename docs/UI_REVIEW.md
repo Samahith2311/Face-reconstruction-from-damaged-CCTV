@@ -26,12 +26,30 @@ checked against docs/DESIGN.md and its ban list.
    height and text offset.
 6. Open-case screen gave no next action -> one line on what to do.
 
-## Round 3 (remaining, not fixed)
+## Round 3 (open after ui-v2.1; fixed in ui-v2.2, see below)
 - Header buttons still sit a few px above the text line (Streamlit column alignment).
 - Large empty area below short screens (Case, Demo) at 1440x900; acceptable for one-task screens.
 - Chain states are bracketed words in radio labels ("[done]"); Streamlit radios cannot style part
   of a label.
 - Timeline current-frame line is hidden when it falls on frame 0 under a selected-frame mark.
+
+## Round 3 fixes (ui-v2.2)
+Checked in headless Chrome (DevTools) on DEMO-1 at 1440x900 and 1280x720. Text midlines were
+measured with DOM ranges.
+- Header buttons: the cause was Streamlit's `margin-bottom: -14px` on the markdown container,
+  which put the header text about 9 px below the button text. The header CSS sets it to 0. Text
+  and button midlines are now within 0.6 px at both widths.
+- Short screens: Case (open case) now shows the chain states, the latest exports and the last 6
+  custody entries beside and below the case table. Demo shows what the demo runs and the earlier
+  runs (folder names only, no images). On Demo the empty area shrank from about 450 px to about
+  200 px at 1440x900; Case now fills the 900 px screen.
+- Chain states: the radio label is only the step name. The state word is the option's caption,
+  on the same row, right-aligned, monospace, coloured by state (done blue, ready text, skipped and
+  locked muted). It is still a word, never colour alone. No wrapping at 1280 px.
+- Timeline: the current frame is a 3 px white line with a triangle head, kept inside the image,
+  so it shows at frame 0 under a selected-frame mark (DEMO-1 frame 0 is selected). Tested at
+  frame 0, the middle and the last frame.
+- Screenshots in docs/screenshots/ were not retaken (they show ui-v2.1).
 
 Committed screenshots (docs/screenshots/) are the face-free ones: Custody, Case, Demo. The viewer
 screens show the examiner's face (development clip) and were not committed.

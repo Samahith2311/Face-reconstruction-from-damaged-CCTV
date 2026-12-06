@@ -73,6 +73,15 @@ def test_timeline_encodes_label_by_height_and_pattern_and_marks_selected_frames(
     assert (image[2:8, 0] == 255).all() and (image[2:8, 299] == 255).all()  # selected marks
 
 
+@pytest.mark.parametrize("current, columns", [(0, slice(0, 3)), (29, slice(297, 300)), (15, slice(153, 156))])
+def test_current_frame_line_is_visible_at_the_edges_under_a_selected_mark(current, columns):
+    labels = ["face"] * 10 + ["no face"] * 10 + ["rejected false face"] * 10
+    image = ui.timeline_image(labels, selected=[0, 15, 29], fps=10, width=300, current=current)
+    assert (image[12:66, columns] == 255).all()  # 3 px wide over the whole track, inside the image
+    assert (image[11, columns] == 255).all()  # triangle head just below the selected marks
+    assert (image[2:8, 0] == 255).all() and (image[2:8, 299] == 255).all()  # marks still drawn
+
+
 def test_axis_ticks_label_frames_and_seconds():
     ticks = ui.axis_ticks(402, 15.0, 1200)
     assert ticks[0] == (0, "0 / 0.0s") and all("/" in t for _, t in ticks)
@@ -92,6 +101,19 @@ def test_chain_states_use_the_four_words(tmp_path):
     assert set(ui.ASSISTANT) == {k for k, _ in ui.CHAIN}
     for text in ui.ASSISTANT.values():
         assert "identify" not in text.lower() or "not sufficient" in text.lower()
+
+
+def test_rail_state_css_colours_each_option_by_its_state_word():
+    states = {"ingest": "done", "recover": "skipped", "detect": "done", "select": "done",
+              "fuse": "ready", "confidence": "locked", "report": "ready"}
+    css = ui.rail_state_css(states)
+    assert css.startswith("<style>") and css.count("nth-child(") == len(ui.CHAIN)
+    assert f"nth-child(1) [data-testid=\"stCaptionContainer\"] p {{color: {ui.PALETTE['pass']};}}" in css
+    assert f"nth-child(5) [data-testid=\"stCaptionContainer\"] p {{color: {ui.PALETTE['text']};}}" in css
+    assert f"nth-child(6) [data-testid=\"stCaptionContainer\"] p {{color: {ui.PALETTE['muted']};}}" in css
+    assert set(ui.STATE_COLOUR) == set(ui.CHAIN_WORDS)
+    for word in BANNED:
+        assert word not in css.lower()
 
 
 def test_params_kv_and_ledger_escape_and_sort():
