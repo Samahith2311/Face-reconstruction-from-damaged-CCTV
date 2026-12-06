@@ -643,3 +643,15 @@ run only on a tiny synthetic clip.
 
 `python scripts/make_paper_tables.py --out outputs/paper_tables` writes CSV and LaTeX tables from
 the development-set results already in `outputs/`.
+
+Score a finished final test against `docs/final_test_prereg.md` (F1, F2, F3, R1, R2, C1; run from
+the repository root, `--out` must not exist):
+
+```powershell
+venv\Scripts\python scripts\score_final.py --test outputs/final_test --out docs/final_test_results.md
+```
+
+C1 averages the per-run AUROCs in `confidence/*/scores.json` (the pixel errors are not saved, so
+pixels cannot be pooled). R2 needs at least 2 subjects, else it prints `NOT TESTABLE`. A run with
+no face in an output counts as identity 0; a run with no clean reference is listed as not scored.
+It has been run only on a development clip, where the numbers mean nothing.
