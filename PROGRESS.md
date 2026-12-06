@@ -218,3 +218,25 @@ Not stopped again: free RAM was above 6 GB.
   that knows the clean chart (the real selector does not).
 - Pending dashboard-screenshot work from the previous session was checked face-free and committed
   first (4981f5f).
+
+## Showcase website, Phases 2-4 (2026-12-06, tag site-v1)
+- website/: index.html, css/site.css, js/{site,demo-core,sha256}.js, fonts/ (3 OFL families,
+  licence files), img/ (3 face-free dashboard screenshots as WebP), tools/stamp.py. 414 KB
+  without tools/
+  Opened from disk; no request leaves the page (checked in Edge: none recorded).
+- Decision: the page is hash-chained like the custody log. stamp.py writes the stamps; the
+  browser re-hashes with a plain-JS SHA-256 (crypto.subtle is not on every file:// page).
+  Verifier buttons and demo output are marked data-unhashed (UI chrome).
+- Decision: the demo is a toy selector on a drawn test chart, labelled as knowing the clean
+  frame. Tuned so light/medium pass, severe depends on the seed, destroyed abstains.
+- Decision: Puloka described in one neutral sentence, marked as our summary, not legal advice.
+- tests/test_website.py (22 tests): no external URLs/CDNs, local refs exist, OFL licences,
+  only the 3 allowed images, no restricted footage names, no blue/purple gradients, glass,
+  glow, bounce; reduced motion; every Results number in docs/final_results.md (recovery block in
+  REPORT2.md and recovery_eval.md); chart geometry matches the numbers; stamps current; JS SHA-256
+  equals hashlib (needs node, else skipped); toy demo behaviour (needs node).
+- Review: 4 Edge rounds at 360/768/1280 (+1920 in round 4), docs/WEBSITE_REVIEW.md; 21 defects
+  found, fixed except two judgement calls. Committed face-free site screenshots in
+  docs/screenshots/site/. Scratch screenshot script not committed.
+- Not verified: Firefox, Safari, real phones, screen readers, keyboard-only use, rendered contrast.
+- Frozen code and docs untouched. Nothing pushed.

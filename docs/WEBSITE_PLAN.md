@@ -152,3 +152,17 @@ No purple-blue gradients. No glassmorphism or `backdrop-filter`. No glow (no col
 stock hero with a floating dashboard mockup. No emoji icons. No bounce or elastic easing. No
 lorem ipsum or placeholder names. No fake testimonials, logos or fabricated stats. No external
 URLs, CDNs, analytics or tracking. No gradient text.
+
+## Changes made while building (see docs/WEBSITE_REVIEW.md)
+
+- Phone rail is 32 px, not 16 px: a 16 px rail left no room for the link marker.
+- Pipeline on tablet is the same vertical list as on phone, not 4 + 3 rows: one horizontal
+  chain per row would have broken the chain metaphor.
+- Charts are HTML/CSS (positioned elements with real text), not inline SVG: SVG text scaled
+  down to about 7 px on phones. The F1 interval has `role="img"` and an `aria-label` with the
+  numbers; the bar chart shows its values as text.
+- Demo layout: presets in one row above the strip on desktop (two by two below), strip and
+  verdict side by side, instead of a tall controls column.
+- Dashboard screenshots: custody full width, case and demo half width, each linked to the
+  full-size file, instead of three in a row (unreadable at one third width).
+- Font preloads were dropped: `crossorigin` preloads fail on `file://`.

@@ -23,6 +23,20 @@ review.
 Damage is simulated throughout; no real DVR footage or formats were tested. Data and consent rules:
 `docs/DATA_AND_ETHICS.md`.
 
+## Showcase website
+
+Open `website/index.html` in a browser (double-click it; no server, no build step). The page is
+static HTML, CSS and plain JavaScript, makes no network requests, and bundles its fonts (SIL OFL
+1.1, licences in `website/fonts/`). It shows the pipeline, a toy damage demo on a drawn test chart,
+the final-test results (numbers copied from `docs/final_results.md`), the custody log and the
+limitations. No real person's face appears on it.
+
+Each section ends with a SHA-256 stamp chained to the previous section; "Verify this page"
+re-checks them in the browser. After editing page text, run
+`venv\Scripts\python website	ools\stamp.py`, otherwise `tests/test_website.py` fails. Plan:
+`docs/WEBSITE_PLAN.md`; screenshot review: `docs/WEBSITE_REVIEW.md` (checked in Edge only; no
+other browser or screen reader was tested). Tag `site-v1`.
+
 ## Quick start (5 minutes)
 
 Windows, Python 3.11, from `C:\forensiface`. The 5 minutes do not include downloads: the CUDA
