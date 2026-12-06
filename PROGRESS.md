@@ -185,3 +185,18 @@ Not stopped again: free RAM was above 6 GB.
   only, no real DVR formats tested, three held-out subjects.
 - Frozen code untouched in this whole session; `git diff selector-v1` on select/detect/damage empty.
   Nothing pushed.
+
+## README brought up to date (2026-12-06, docs only)
+- Intro: replaced "Confidence maps and a dashboard are not built yet" with the current state
+  (steps 1-5, final-v1 F1 FAIL, recovery, dashboard ui-v2.2, simulated damage only).
+- Tests: `venv\Scripts\python -m pytest -q`, the 7 self-skipping tests, the CI workflow.
+- selector-v1: K=16 used from Step 4 on; limitations no longer say "not tested: a second clip" /
+  "nothing validated on a second clip" (Step 3A and the final test exist).
+- Step 4b / Step 5 headings name their tags. Final test: "write a pre-registration before" ->
+  done once (prereg-final, final-v1); new footage needs consent + a new pre-registration;
+  make_paper_tables.py not run for the final test.
+- Dashboard: old ui-v1 tab list (Analysis, Evidence output, ...) replaced by the ui-v2.2 layout
+  (Workstation, Custody, Case, Demo); run_dashboard.bat; first-detection model download noted.
+- Frozen list adds final-v1; UI tags marked presentation only. Limitations: simulated damage, no
+  real DVR formats, one laptop. Licences: buffalo_l/glintr100, LPIPS, Streamlit, OpenCV/FFmpeg,
+  weights not redistributed, sample clip shows no person.
