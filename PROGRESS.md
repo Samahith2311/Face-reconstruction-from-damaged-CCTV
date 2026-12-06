@@ -19,12 +19,19 @@ Resume: "read PROGRESS.md and continue". Work in `C:/forensiface` only, with
   Uses the ffmpeg binary on PATH only to ENCODE test/eval streams (not needed at run time); decoding
   is OpenCV's bundled FFmpeg. No new Python package.
 
-## In progress
-- Phase 2: commit, tag `recover-v0`.
+- Phase 2 committed `78c768d`, tag `recover-v0`.
+- Phase 3: README section (install, run, tabs, recovery, frozen, limitations, licences),
+  `docs/DATA_AND_ETHICS.md` licence table checked against the files (LPIPS, FFmpeg, Streamlit rows
+  marked UNVERIFIED), `REPORT2.md`.
 
-## Next
-- Phase 3: README (install, dashboard, frozen, limitations, licences), check licence notes in
-  `docs/DATA_AND_ETHICS.md`, `REPORT2.md` (max 1 page), final PROGRESS.md.
+## In progress
+- Nothing.
+
+## Next (for the user)
+- Put `clip3_original.mp4` and `person*_original.mp4` in `data/raw/`, then run the pre-registered final
+  test once: `final_test.py`, `score_final.py`, `make_paper_tables.py` (commands in REPORT2.md).
+- Click through the dashboard in a browser (only a headless smoke test exists).
+- `origin/main` was updated by a push I did not make (reflog); check `git remote -v` and the tags.
 
 ## Problems / assumptions
 - The held-out clips (`clip3_original.mp4`, `person*_original.mp4`) do not exist; never opened.

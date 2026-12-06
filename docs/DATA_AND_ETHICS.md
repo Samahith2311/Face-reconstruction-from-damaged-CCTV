@@ -46,14 +46,18 @@ is a working policy, not legal advice; check the law that applies (for example I
 
 ## Licences of the models
 
-Check each licence text before any use beyond non-commercial research; terms can change. The table
-was written from memory and was **not** verified against the licence files.
+Checked on 2026-12-06 against the licence files on this machine (not legal advice; terms can
+change, and weights downloaded later may carry other terms). Any use beyond non-commercial research
+needs a fresh check.
 
-| Component | Licence as understood here | Consequence |
+| Component | Licence, and where it was checked | Consequence |
 |---|---|---|
-| InsightFace code | MIT | |
-| InsightFace pretrained models (`buffalo_l`, glintr100) | non-commercial research only | no commercial use without permission from the authors |
-| GFPGAN | Apache 2.0, with third-party components under their own terms (some non-commercial) | treat as non-commercial unless checked |
-| CodeFormer | S-Lab License 1.0 | non-commercial use only; commercial use needs the authors' permission |
+| InsightFace code | MIT: `insightface-2.1.dist-info/METADATA` | |
+| InsightFace pretrained models (`buffalo_l`, glintr100) | "non-commercial research only", same METADATA. The model files carry no licence text of their own | no commercial use without permission from the authors |
+| GFPGAN | `third_party/GFPGAN/LICENSE`: Apache 2.0 for GFPGAN itself, but it lists third-party components under other terms: basicsr (Apache 2.0), StyleGAN2 (NVIDIA licence), DFDNet (CC BY-NC-SA 4.0, non-commercial), and BSD-3, MIT and MPL parts | treat the whole as non-commercial unless each component is cleared |
+| CodeFormer | `third_party/CodeFormer/LICENSE`: S-Lab License 1.0, "non-commercial purpose" | non-commercial use only; commercial use needs the authors' permission |
+| LPIPS | `lpips-0.1.4.dist-info/LICENSE`: BSD-style (Zhang, Isola, Efros, Shechtman, Wang); only its header was read, not the full text | UNVERIFIED in full |
+| FFmpeg (used only to encode test streams; decoding uses OpenCV's own build) | not checked | UNVERIFIED |
+| Streamlit | not checked (believed Apache 2.0) | UNVERIFIED |
 
 The model weights are downloaded by the scripts and are not redistributed in this repository.

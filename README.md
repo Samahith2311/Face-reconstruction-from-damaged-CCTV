@@ -655,3 +655,51 @@ C1 averages the per-run AUROCs in `confidence/*/scores.json` (the pixel errors a
 pixels cannot be pooled). R2 needs at least 2 subjects, else it prints `NOT TESTABLE`. A run with
 no face in an output counts as identity 0; a run with no clean reference is listed as not scored.
 It has been run only on a development clip, where the numbers mean nothing.
+
+
+## Dashboard, chain of custody and recovery (local only)
+
+**Install** (Windows, the repository's venv): `venv\Scripts\python -m pip install -r requirements.txt`.
+This adds `streamlit==1.68.0`. The `ffmpeg` binary is only needed to encode test streams
+(`tests/test_recover.py`, `scripts/eval_recovery.py`); the tests skip without it.
+
+**Run:** `venv\Scripts\streamlit run app\streamlit_app.py`. It binds to 127.0.0.1, telemetry is off
+(`.streamlit/config.toml`), and nothing in `src/forensiface/app/` uses the network (a test checks the
+imports and blocks sockets). Tabs: **Case** (ID, examiner, notes; the upload is copied to
+`evidence/<case>/` read-only with its SHA-256, the original is only read), **Recover**, **Analysis**
+(selector-v1 defaults, K=16: face timeline, contact sheet, stats; on abstention only "INSUFFICIENT
+EVIDENCE: no reliable face"), **Evidence output** (bicubic anchor, denoised anchor, fusion-v1 with its
+fallback status), **Confidence** (confidence-v0 overlay with a slider), **Demo** (damage a clean video
+and compare with the clean face), **Custody** (append-only JSONL, hash-chained; "Verify integrity"
+re-hashes every file and reports changed or missing ones) and **Report** (HTML; no PDF library is
+installed, print the HTML to PDF). GFPGAN and CodeFormer are off by default; when on, every output
+carries "AI-GENERATED DETAIL - MAY NOT MATCH THE REAL PERSON". Every exported image carries "ENHANCED -
+NOT ORIGINAL EVIDENCE". The confidence map needs the restorers' disagreement, so they run internally;
+their images are not shown or exported unless enabled. Outputs go to `outputs/cases/<case>/`
+(git-ignored: they hold faces).
+
+**Recovery** (`src/forensiface/recover/`): `corrupt.py` damages a file with a seed (truncate, zero the
+header, destroy the MP4 index, flip bytes, zero blocks, delete chunks); `recover.py` finds the NAL
+units, splits at IDR frames, decodes each GOP on its own, skips the ones that fail, and writes
+`recovered.h264` plus a report, working on a copy (both hashes go to the custody log). An MP4 without
+its index is read by scanning for length-prefixed NAL units. Evaluation on the development clip:
+`docs/recovery_eval.md`. Command: `venv\Scripts\python scripts\eval_recovery.py --video
+data/raw/me_walk_half.mp4 --work outputs/recover_eval --report docs/recovery_eval.md`.
+
+**Frozen:** `selector-v1`, `fusion-v1`, `confidence-v0` (plus `prereg-final`, `scoring-v1`,
+`dashboard-v0`, `recover-v0`). `git diff selector-v1 -- src/forensiface/select
+src/forensiface/detect src/forensiface/damage` must print nothing. The dashboard calls the frozen
+code; for real evidence (no clean video) it runs fusion-v1's functions on the damaged crops itself.
+
+**Limitations.** Developed on one person's clips; thresholds were tuned on that data; fusion-v1 falls
+back to a single frame in most development runs; restorers can change identity; the custody log is
+tamper-evident, not tamper-proof (keep its head hash elsewhere); recovery: an MP4 without in-band
+SPS/PPS cannot be decoded once its index is gone, decoded frames can hold concealed damage, time gaps
+from lost GOPs are not represented, only one encoder setting was tested. The pre-registered final test
+has not been run (the held-out footage does not exist yet). Not sufficient for identification without
+expert review.
+
+**Licences** (checked against the files on 2026-12-06, details and unverified items in
+`docs/DATA_AND_ETHICS.md`): InsightFace code MIT, its pretrained models and CodeFormer
+(S-Lab 1.0) are **non-commercial research only**; GFPGAN is Apache-2.0 but ships third-party
+components under other terms, some non-commercial.
