@@ -1,0 +1,38 @@
+# CPU-only test run. No secrets, no model weights, no GPU.
+# Tests that need weights, third_party/ or local clips skip themselves (pytest skipif on the files),
+# so this runs the same suite as `pytest -q` on the developer's laptop minus those 7 tests.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: System libraries (OpenCV runtime; ffmpeg for the recovery tests)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1 libglib2.0-0 ffmpeg
+
+      - name: Install (CPU builds of torch and onnxruntime instead of the CUDA ones)
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cpu
+          grep -v -E '^(--extra-index-url|torch==|torchvision==|onnxruntime-gpu==)' requirements.txt > ci-requirements.txt
+          pip install -r ci-requirements.txt onnxruntime==1.32.0
+
+      - name: Tests
+        run: pytest -q -rs

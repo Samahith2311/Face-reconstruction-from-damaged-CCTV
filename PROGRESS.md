@@ -154,3 +154,13 @@ Not stopped again: free RAM was above 6 GB.
   DEMO-1 (page loads logged verify_integrity entries in DEMO-1's log, as before). AppTest suite
   and new tests in tests/test_ui_v2.py. Safety behaviour (watermarks, generative off by default,
   offline, custody logging, report disclaimer) untouched. Frozen diff vs selector-v1 empty.
+
+## CI workflow (2026-12-06)
+- .github/workflows/tests.yml: ubuntu-latest, Python 3.11, CPU torch/torchvision and CPU
+  onnxruntime instead of the cu130 / -gpu pins (filtered out of requirements.txt, same versions),
+  apt libgl1, libglib2.0-0 and ffmpeg, `pytest -q -rs`, no secrets, read-only token.
+- Decision: no new markers. The existing skipif markers already cover weights, third_party/ and
+  local clips. Simulated locally: fresh clone (tracked files only), CUDA_VISIBLE_DEVICES="",
+  PYTHONPATH=clone/src: 238 passed, 7 skipped in 83 s.
+- Not verified on GitHub: nothing was pushed. Linux install of insightface 2.1 (builds from sdist)
+  and the pinned CPU wheels are unverified until the first run.
