@@ -49,7 +49,8 @@ measured with DOM ranges.
 - Timeline: the current frame is a 3 px white line with a triangle head, kept inside the image,
   so it shows at frame 0 under a selected-frame mark (DEMO-1 frame 0 is selected). Tested at
   frame 0, the middle and the last frame.
-- Screenshots in docs/screenshots/ were not retaken (they show ui-v2.1).
+- Screenshots in docs/screenshots/ retaken for ui-v2.2 (headless Chrome, DEMO-1): Case 1440x900,
+  Demo 1280x720, Custody 1440x900 after "Verify integrity". Same file names.
 
 Committed screenshots (docs/screenshots/) are the face-free ones: Custody, Case, Demo. The viewer
 screens show the examiner's face (development clip) and were not committed.

@@ -200,3 +200,9 @@ Not stopped again: free RAM was above 6 GB.
 - Frozen list adds final-v1; UI tags marked presentation only. Limitations: simulated damage, no
   real DVR formats, one laptop. Licences: buffalo_l/glintr100, LPIPS, Streamlit, OpenCV/FFmpeg,
   weights not redistributed, sample clip shows no person.
+
+## Screenshots retaken for ui-v2.2 (2026-12-06)
+- docs/screenshots/ 1_case_first_run.png (1440x900), 2_demo_1280.png (1280x720),
+  3_custody_integrity.png (1440x900, after Verify integrity: 21 files, 124 entries, chain intact).
+  Headless Chrome via DevTools on DEMO-1, same file names. Face-free screens only (no viewer).
+- Page loads and the Verify click added verify_integrity entries to DEMO-1's log (git-ignored).
