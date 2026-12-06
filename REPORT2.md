@@ -43,9 +43,38 @@ unverified. The docs-only commits after the last full run did not re-run the sui
 `venv\Scripts\python scripts\eval_recovery.py --video data/raw/me_walk_half.mp4 --work outputs/recover_eval --report docs/recovery_eval.md` |
 `venv\Scripts\python scripts\score_final.py --test outputs/final_test --out docs/final_test_results.md`.
 
-**Remaining.** Run the pre-registered final test once `clip3_original.mp4` and the `person*_original.mp4`
-videos exist: `final_test.py` on them (medium and severe, seeds 42-46), then `score_final.py`, then
-`make_paper_tables.py`. Nothing in the criteria may change after the first result.
+**Final test (done, tag `final-v1`).** The pre-registered final test (`docs/final_test_prereg.md`,
+tag `prereg-final`) ran once on clip3 (S1), person2 (S2) and person3 (S3): medium and severe, seeds
+42-46, K=16, 30 runs, 0 abstained. It was scored with `score_final.py` (tag `scoring-v1`). Numbers
+below are copied from `docs/final_test_results.md`; the full report is `docs/final_results.md`.
+`make_paper_tables.py` was not run.
+
+| Criterion | Verdict | Result (glintr100) |
+|---|---|---|
+| F1 fusion-v1 beats bicubic anchor by >= +0.03, CI excludes 0 | **FAIL** | gain +0.004, 95% CI [-0.002, +0.014] |
+| F2 at most 15% of runs worse than anchor by > 0.05 | PASS | 0.0% of runs |
+| F3 fusion-v1 >= denoised anchor | PASS | 0.675 vs 0.661 |
+| R1 GFPGAN and every CodeFormer weight below anchor | PASS | anchor 0.671; GFPGAN 0.544; CodeFormer 0.375 to 0.550 |
+| R2 false-match rate (report only) | REPORTED | fusion-v1 6.7% at threshold 0.292 |
+| C1 restorer-disagreement AUROC >= 0.65, both presets | PASS | medium 0.704, severe 0.678 |
+
+Conclusion: fusion-v1 gives no measurable identity gain over the bicubic anchor. Generative
+restorers (GFPGAN, CodeFormer) lower identity similarity. Disagreement between restorers is a
+usable warning signal for high-error pixels.
+
+Limitations: only three subjects, so the subject-level bootstrap rests on three independent units;
+S1 is the same person as the development clips; damage is synthetic. Deviation: the first run was
+killed by the session harness at 12:48 on 2026-12-06 because system memory was critically low
+(clip3 done, person2 partly done). After memory was freed, the same command was rerun unchanged
+from 16:29 to 17:00 (exit 0); finished steps were reused, inputs re-hashed and frozen diffs
+re-checked first (`docs/final_deviations.md`).
+
+The pre-registration covers: the frozen pipeline (selector-v1, baselines, fusion-v1, confidence-v0)
+on the held-out subjects, the six criteria F1, F2, F3, R1, R2 and C1, glintr100 as primary metric
+(w600k secondary), presets, seeds, K and the rule to process the data once. It does not cover:
+the dashboard, chain of custody or corrupted-video recovery; real (non-synthetic) damage; the
+combined confidence map (reported only); the exploratory support_count and fusion_std AUROCs; the
+fusion-v1b variant (not run); any claim about identifying a person.
 
 ## UI changes (tag `ui-v1`, presentation only)
 
