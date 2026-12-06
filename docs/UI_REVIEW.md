@@ -35,3 +35,5 @@ checked against docs/DESIGN.md and its ban list.
 
 Committed screenshots (docs/screenshots/) are the face-free ones: Custody, Case, Demo. The viewer
 screens show the examiner's face (development clip) and were not committed.
+
+Bug fixed in ui-v2.1: the verdict's "best frame" was `selection.json["selected"][0]`, which is in frame order (DEMO-1 showed #0, score 0.682, the lowest-scoring kept frame). Now `ui.best_frame` picks the highest score (ties: lower frame index) for the verdict, default viewer frame, anchor caption and report; the selected-frame picker and inspector table list frames by rank. The timeline keeps frame order. DEMO-1 now shows #219 (score 0.720).

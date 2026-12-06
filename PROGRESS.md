@@ -56,7 +56,6 @@ Resume: "read PROGRESS.md and continue". Work in `C:/forensiface` only, with
 
 ## Next (for the user)
 - `make_paper_tables.py` was not run for the final test (no paper work wanted).
-- Decide whether to fix the dashboard "best frame" mismatch below (reported only, not fixed).
 
 ## Docs-only session after final-v1 (2026-12-06)
 - REPORT2.md: "Remaining" replaced by the final-test section (criteria table, limitations, memory
@@ -120,3 +119,19 @@ Not stopped again: free RAM was above 6 GB.
 - test_app_ui.py: tab count 8 -> 4 (only change to an existing test).
 - DEMO-1 got real actions through the app: confidence maps computed, output rebuilt (fallback recorded).
 - Left: header button baseline, see docs/UI_REVIEW.md round 3.
+
+## ui-v2.1: best-frame fix (2026-12-06)
+- `ui.ranked_selection` / `ui.best_frame` / `ui.best_text` (score high to low, ties by lower frame
+  index). Used by the verdict line, the default viewer frame, the A/B anchor caption ("frame #219
+  (rank 1)"), the selected-frame picker and inspector table (by rank) and the HTML report
+  ("Selector ranking: best frame #..."). Timeline markers and its jump list stay in frame order.
+- Tests: `tests/test_best_frame.py` (unsorted, ties, single, empty, DEMO-1 verdict #219 0.720);
+  fixture `tests/data/demo1_selection.json` (DEMO-1 `selected` list only: indices and scores).
+- Headless AppTest on DEMO-1: verdict "best frame #219 (score 0.720)", default frame 219, picker
+  rank 1 #219, anchor caption #219, new report says #219. The report click wrote
+  `report_20261206T134851199842Z.html` into DEMO-1 (scratch case, git-ignored) and logged it.
+- Anchor image itself was already #219: `enhance.selected_crops` uses fusion's `ranked_frames`.
+  It differs from `best_frame` only if every selected frame is gated (score 0): fusion then ranks
+  by weighted_sum, `best_frame` by lower index. Not changed (fusion code is frozen).
+- Frozen code untouched. Tag `ui-v2.1` (local).
+
