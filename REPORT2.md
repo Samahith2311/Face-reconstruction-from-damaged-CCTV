@@ -107,3 +107,36 @@ contrast numbers were computed for the theme colours, not measured on rendered p
 ## UI v2 (tag ui-v2)
 
 Redesign per docs/DESIGN.md (neutral greys, Okabe-Ito state colours, system fonts, no cards or gradients): header strip, processing chain rail with parameters and snapshot, viewer per step (A/B compare, zoom, frame scrubber), inspector with metrics and examiner notes, face-presence timeline (colour + height + pattern, frame/second axis), viridis confidence map with scale bar, ledger-style custody table. Three screenshot critique rounds in docs/UI_REVIEW.md. Verified: headless AppTest of every screen and step on DEMO-1; screenshots at 1440x900 and 1280x720. Not verified: clicking in a real browser, keyboard-only use, screen readers. Streamlit limits: images are not clickable, so the timeline jump is a slider and a selected-frame picker; radio labels cannot be partly styled; st.dataframe cannot be monospace, so the ledger is an HTML table with sort/filter controls. test_app_ui tab count changed from 8 to 4 (new screen structure).
+
+## ui-v2.2, CI, sample clip, report format (2026-12-06)
+
+**Dashboard (tag `ui-v2.2`).** The four round-3 defects in docs/UI_REVIEW.md are fixed. Header text
+and buttons now share a midline (within 0.6 px). The chain states are captions, not "[done]" in the
+label. Case and Demo no longer end in a large empty area. The timeline's current-frame marker shows
+at frame 0. Checked in headless Chrome at 1440x900 and 1280x720 and by the test suite. Watermarks,
+generative-off default, local-only binding, custody logging and the report disclaimer are unchanged.
+
+**CI.** `.github/workflows/tests.yml` runs `pytest -q` on Python 3.11, CPU only, without secrets.
+Tests that need model weights, `third_party/` or local clips skip themselves. A fresh clone without
+them and without a GPU gave 238 passed, 7 skipped. The workflow itself has not run on GitHub yet
+(nothing pushed).
+
+**Sample clip.** `data/sample/sample_no_face.mp4` (0.74 MB) is drawn by
+`scripts/make_sample_clip.py` and contains no real person. The selector abstains on it, as it
+should. README "Quick start (5 minutes)" walks through it.
+
+**Report format: HTML only.** No PDF export was added. The venv has no PDF library (checked:
+reportlab, fpdf2, WeasyPrint, xhtml2pdf, pdfkit, PyMuPDF, pypdf, matplotlib, borb are all absent;
+nothing was installed). Pillow is present, but it only writes raster images into a PDF. Hashes in
+such a report could not be selected or searched, so it was not used. To get a PDF, open the HTML
+report in a browser and print it to PDF.
+
+**Limitations (unchanged by this work).**
+- Damage is simulated only. The simulator's noise, blur, block artefacts, cracks and dropped frames
+  are not real CCTV damage, and every result here, the final test included, is on simulated damage.
+- No real DVR formats were tested. Recovery was evaluated on H.264 streams made with one x264
+  setting. Proprietary DVR containers, other codecs (H.265, MJPEG), B-frames, open GOPs and
+  multi-slice pictures are untested.
+- Three held-out subjects (S1 to S3) in the final test, so the subject-level bootstrap rests on three
+  independent units. S1 is the same person as the development clips. S5 is not part of it.
+- The dashboard has only been checked on this one Windows laptop.

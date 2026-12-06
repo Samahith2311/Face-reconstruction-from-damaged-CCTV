@@ -176,3 +176,12 @@ Not stopped again: free RAM was above 6 GB.
 - Decision: README step 3 fetches buffalo_l explicitly (insightface downloads it on first use),
   so the dashboard run itself stays offline. run_dashboard.bat takes no clip argument; the sample
   is added through the Case tab upload.
+
+## Report format + REPORT2 (2026-12-06)
+- Decision: HTML only. Checked the venv: no reportlab, fpdf2, WeasyPrint, xhtml2pdf, pdfkit,
+  PyMuPDF, pypdf, matplotlib or borb; only Pillow (raster PDF only, would make hashes
+  unselectable). Nothing installed. The dashboard's existing "print the HTML to PDF" caption stays.
+- REPORT2.md: new section (ui-v2.2, CI, sample, HTML only) and limitations: simulated damage
+  only, no real DVR formats tested, three held-out subjects.
+- Frozen code untouched in this whole session; `git diff selector-v1` on select/detect/damage empty.
+  Nothing pushed.
