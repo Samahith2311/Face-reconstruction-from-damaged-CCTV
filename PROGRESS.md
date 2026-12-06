@@ -55,8 +55,26 @@ Resume: "read PROGRESS.md and continue". Work in `C:/forensiface` only, with
 - Tag `final-v1` (local, not pushed).
 
 ## Next (for the user)
-- `make_paper_tables.py` was not run for the final test (not part of this task).
-- REPORT2.md still says the final test is "Remaining"; not updated (not part of this task).
+- `make_paper_tables.py` was not run for the final test (no paper work wanted).
+- Decide whether to fix the dashboard "best frame" mismatch below (reported only, not fixed).
+
+## Docs-only session after final-v1 (2026-12-06)
+- REPORT2.md: "Remaining" replaced by the final-test section (criteria table, limitations, memory
+  interruption and resume, conclusion, what the pre-registration covers and does not) (dad9213).
+- `docs/DATA_AND_ETHICS.md` licence rows re-checked against files on disk (f78e602): LPIPS BSD
+  2-clause (full text), FFmpeg binary GPL v3, OpenCV's bundled FFmpeg LGPL 2.1, Streamlit Apache 2.0
+  from metadata only. Still UNVERIFIED: Streamlit full text, OpenCV FFmpeg build flags, torchvision
+  backbone weights for LPIPS, and every downloaded weight file.
+- Read-only selector check on `data/raw/me_walk_half.mp4` (`select_frames.py --k 16`, the dashboard's
+  settings, output in the session scratchpad): same 16 frames and scores as case DEMO-1. MISMATCH:
+  the selector's top-ranked frame is #219 (score 0.720); the dashboard verdict says "best frame #0
+  (score 0.682)". `app/streamlit_app.py:180` takes `selection.json["selected"][0]`, and that list is
+  in frame order, not score order. Frame #0 is the earliest selected frame and ranks 16th (last) of
+  16 by score. Fusion is not affected: `enhance.py` uses `ranked_frames` (score order), so its
+  anchor is #219. Numbering is 0-based in both (`index` from `enumerate`, csv starts at 0, crop
+  names `frame_000000_*`); the verdict prints that index unchanged. Not fixed.
+- Frozen code, prereg and scoring files unchanged (diffs against selector-v1, prereg-final,
+  scoring-v1 are empty). pytest: 237 passed before each commit.
 - Click through the dashboard in a browser (only a headless smoke test exists).
 - `origin/main` was updated by a push I did not make (reflog); check `git remote -v` and the tags.
 
