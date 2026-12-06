@@ -20,3 +20,6 @@ third_party/
 
 # case work: evidence copies and exports contain faces
 evidence/
+
+# the synthetic sample (no real person) is the one video that is committed
+!data/sample/sample_no_face.mp4

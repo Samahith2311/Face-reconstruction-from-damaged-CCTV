@@ -11,6 +11,60 @@ A research project on trustworthy forensic face reconstruction from damaged CCTV
 
 Confidence maps and a dashboard are not built yet.
 
+## Quick start (5 minutes)
+
+Windows, Python 3.11, from `C:\forensiface`. The 5 minutes do not include downloads: the CUDA
+PyTorch wheel is several GB, and the face model is about 280 MB.
+
+```powershell
+# 1. install (same as Setup below)
+py -3.11 -m venv venv
+venv\Scripts\python -m pip install --upgrade pip
+venv\Scripts\python -m pip install -r requirements.txt
+venv\Scripts\python -m pip uninstall -y onnxruntime onnxruntime-gpu
+venv\Scripts\python -m pip install --no-deps onnxruntime-gpu==1.32.0
+
+# 2. run the tests: all pass; 7 skip until the model files and local clips are present
+venv\Scripts\python -m pytest -q
+
+# 3. fetch the face model once (InsightFace buffalo_l, non-commercial research licence).
+#    After this the dashboard needs no network.
+venv\Scripts\python -c "from forensiface.detect.detector import FaceDetector; FaceDetector()"
+
+# 4. start the dashboard, then open http://127.0.0.1:8501 in a browser (it does not open one itself)
+run_dashboard.bat
+```
+
+The sample clip is already in the repository: `data/sample/sample_no_face.mp4` (0.74 MB, 180 frames,
+15 fps, 640x360). `python scripts/make_sample_clip.py` makes it again.
+
+In the dashboard:
+
+1. **Case** tab: enter a case ID (for example `QUICKSTART-1`; IDs are never reused, so pick a new
+   one if it exists), your name, and add `data\sample\sample_no_face.mp4` as the evidence video.
+   Press **Open case and store evidence**. The file is copied read-only to `evidence\<case>\` and
+   hashed. The header then shows `Integrity VERIFIED`.
+2. **Workstation** tab, chain step **3. Detect/Track**: press **Run detection and selection**
+   (well under a minute on a GPU, longer on CPU).
+3. **7. Report**: press **Write HTML report**, then download it.
+
+**The sample has no real face, and no real person.** It is a drawn corridor with moving boxes and
+the caption "SYNTHETIC SAMPLE - NO REAL PERSON". The face pipeline is supposed to abstain on it,
+and that is the correct result, not a fault. What you should see:
+
+- Verdict line: `STOP Insufficient evidence: no reliable face. Nothing is enhanced or shown as a face.`
+- Inspector for Detect/Track: `face 0`, `abstained 180`.
+- Face presence timeline: one full-height orange cross-hatched bar ("abstained") over all 180
+  frames, with no selected-frame marks.
+- Chain: Ingest, Detect/Track and Select `done`, Recover `skipped`, Fuse and Confidence `locked`
+  (nothing is fused or enhanced without a reliable face), Report `ready`.
+- The report states `INSUFFICIENT EVIDENCE: no reliable face.` and
+  `Not sufficient for identification without expert review.`
+- **Custody** tab: every step above as a hash-chained log entry.
+
+To see fusion and the confidence map, use a clip of a real face that you have consent to use,
+not the sample.
+
 ## Setup (Windows, PowerShell)
 
 Needs Python 3.11 and, for GPU use, an NVIDIA driver that supports CUDA 13.0 or newer.

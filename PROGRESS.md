@@ -164,3 +164,15 @@ Not stopped again: free RAM was above 6 GB.
   PYTHONPATH=clone/src: 238 passed, 7 skipped in 83 s.
 - Not verified on GitHub: nothing was pushed. Linux install of insightface 2.1 (builds from sdist)
   and the pinned CPU wheels are unverified until the first run.
+
+## Synthetic sample + Quick start (2026-12-06)
+- scripts/make_sample_clip.py -> data/sample/sample_no_face.mp4 (781,098 bytes, sha256
+  440b646f09132638242077a7b325c229c31731352931d8ce4fe37a70ccbe942e; 180 frames, 15 fps, 640x360;
+  drawn shapes + caption, nothing face-shaped). .gitignore negation commits only this one video.
+- Verified through the real dashboard (headless Chrome): case SAMPLE-1, Detect/Track ->
+  STOP insufficient evidence, 180/180 abstained, Fuse/Confidence locked; report written with the
+  verdict and the disclaimer. SAMPLE-1 is left in evidence/ and outputs/cases/ (git-ignored); the
+  developer may delete it. README uses QUICKSTART-1 so the walkthrough does not collide.
+- Decision: README step 3 fetches buffalo_l explicitly (insightface downloads it on first use),
+  so the dashboard run itself stays offline. run_dashboard.bat takes no clip argument; the sample
+  is added through the Case tab upload.
