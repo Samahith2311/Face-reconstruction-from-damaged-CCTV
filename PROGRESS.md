@@ -45,14 +45,23 @@ Resume: "read PROGRESS.md and continue". Work in `C:/forensiface` only, with
 ## In progress
 - Nothing.
 
+## Final test (done 2026-12-06)
+- Run once on clip3, person2, person3 (30 runs, 0 abstained); interrupted by low memory at 12:48,
+  resumed unchanged 16:29-17:00, exit 0. Log: `outputs/final/run_log.txt` (git-ignored).
+- Scored with `score_final.py` (scoring-v1): `docs/final_test_results.md` (4e705bc).
+  F1 FAIL (gain +0.004, needs +0.03); F2, F3, R1, C1 PASS; R2 reported.
+- Report `docs/final_results.md` (863d9e0), deviations updated (99963b7), README results (99e956b).
+- Copies in `outputs/final/` (results, report, summary CSVs and plots; no face images).
+- Tag `final-v1` (local, not pushed).
+
 ## Next (for the user)
-- Put `clip3_original.mp4` and `person*_original.mp4` in `data/raw/`, then run the pre-registered final
-  test once: `final_test.py`, `score_final.py`, `make_paper_tables.py` (commands in REPORT2.md).
+- `make_paper_tables.py` was not run for the final test (not part of this task).
+- REPORT2.md still says the final test is "Remaining"; not updated (not part of this task).
 - Click through the dashboard in a browser (only a headless smoke test exists).
 - `origin/main` was updated by a push I did not make (reflog); check `git remote -v` and the tags.
 
 ## Problems / assumptions
-- The held-out clips (`clip3_original.mp4`, `person*_original.mp4`) do not exist; never opened.
+- The held-out clips now exist (clip3, person2, person3) and were processed once by the final test.
 - GateGuard hook refuses the first write of each new file; each is retried once with the facts.
 - Installed `streamlit==1.68.0` (+ pandas, pyarrow, altair, ...); pinned in requirements.txt. No other
   new package. PDF export is not built (no PDF library); HTML only.
@@ -66,6 +75,27 @@ Resume: "read PROGRESS.md and continue". Work in `C:/forensiface` only, with
   is always stamped with the AI warning.
 - C1 in score_final.py averages per-run AUROCs (pixel errors are not saved).
 - Scratch: `outputs/final_test_dry`, `outputs/cases/DEMO-1`, `evidence/DEMO-1` (git-ignored).
+
+## Final test: memory freed before resume (2026-12-06, user-authorised)
+Free RAM 5.67 GB before, 7.09 GB 20 s after. MB = working set at stop time (shared pages are
+counted more than once, so the sum overstates the real gain). Kept: this session's tree (claude.exe
+3860, its MCP node servers 15808/18840/27272/1572, shells), VS Code main 8852 and pty host 12516
+(this terminal's ancestors), the VS Code window, system processes, Defender, explorer.
+No Edge/Chrome browser, WhatsApp, Wispr Flow or streamlit/python process was running.
+
+| Name | PID | MB | Note |
+|---|---|---|---|
+| agy.exe (Antigravity) | 4204 | 169 | stopped |
+| node.exe (Antigravity sidecars/MCP) | 29660, 29608, 18236, 7760, 28872 | 36, 41, 85, 87, 128 | stopped |
+| node.exe | 21016 | 72 | ended with its parent 18236 |
+| cmd.exe / conhost.exe wrappers | 29684, 29456, 29504, 28132, 28080 | 8 each (conhost 7) | stopped or ended with parent |
+| Code.exe extension host | 6064 | 319 | stopped (VS Code restarted it as 19100) |
+| Code.exe Pylance / language server | 29252, 28020 | 358, 106 | stopped |
+| pet.exe, conhost.exe (ext-host children) | 28600, 28620 | 9, 7 | stopped |
+| Claude.exe desktop app (main + 6 children) | 22588, 22840, 22932, 22940, 23408, 23728, 28256 | 229, 36, 192, 75, 532, 119, 118 | stopped |
+
+Respawned on their own after the stop: VS Code extension host (19100, 1816) and agy (11360).
+Not stopped again: free RAM was above 6 GB.
 
 ## UI v2
 - DESIGN.md (7758eb7), redesign, tests/test_ui_v2.py, docs/UI_REVIEW.md. Skills ui-ux-pro-max:design and :brand loaded; their scripts (logo/Gemini, node token sync into assets/) not used: out of scope.
