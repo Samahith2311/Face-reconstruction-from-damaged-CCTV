@@ -17,3 +17,6 @@ models/*
 
 outputs/
 third_party/
+
+# case work: evidence copies and exports contain faces
+evidence/
